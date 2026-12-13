@@ -1,6 +1,7 @@
 """Asset folders contain complete splat parameters, ordinary colored points, and a mesh."""
 import json
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import threading
@@ -14,12 +15,44 @@ from plyfile import PlyData, PlyElement
 import torch
 
 from backend.assets_export import save_object_assets
-from backend.engine import Cancelled
+from backend.engine import Cancelled, Engine
 from backend.mesh_export import generate_mesh
 from test_mesh_export import dataset
 
 
 class AssetsTest(unittest.TestCase):
+    def test_current_foreground_glb(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = Engine('unused', tmp)
+            engine.torch = torch
+            engine.model = SimpleNamespace(
+                get_xyz=torch.tensor([[1., 2., 3.], [8., 9., 10.], [-2., 4., 6.]]),
+                _features_dc=torch.tensor([[[-2., 0., 2.]], [[1., 1., 1.]], [[.5, -1., 0.]]]))
+            engine.selection = torch.tensor([False, False, False])
+            with self.assertRaises(ValueError):
+                engine.export({'kind': 'glb'})
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            engine.selection = torch.tensor([True, False, True])
+            result = engine.export({'kind': 'glb'})
+            path = Path(tmp) / Path(result['download']).name
+            raw = path.read_bytes()
+            self.assertEqual(struct.unpack_from('<4sII', raw), (b'glTF', 2, len(raw)))
+            size, kind = struct.unpack_from('<I4s', raw, 12)
+            self.assertEqual(kind, b'JSON')
+            doc = json.loads(raw[20:20 + size])
+            primitive = doc['meshes'][0]['primitives'][0]
+            self.assertEqual(primitive['mode'], 0)
+            binary = raw[28 + size:]
+            self.assertEqual(struct.unpack_from('<I4s', raw, 20 + size), (len(binary), b'BIN\0'))
+            for key, expected in [('POSITION', [[1, 2, 3], [-2, 4, 6]]),
+                                  ('COLOR_0', [[0, .5, 1], [.75, 0, .5]])]:
+                accessor = doc['accessors'][primitive['attributes'][key]]
+                view = doc['bufferViews'][accessor['bufferView']]
+                self.assertEqual((accessor['componentType'], accessor['type'], accessor['count']), (5126, 'VEC3', 2))
+                offset = view.get('byteOffset', 0)
+                values = np.frombuffer(binary[offset:offset + view['byteLength']], dtype='<f4')
+                np.testing.assert_allclose(values.reshape(-1, 3), expected)
+
     def fixture(self,root):
         root=Path(root);neus=root/'neus';(neus/'utils').mkdir(parents=True);(neus/'configs/nerf').mkdir(parents=True)
         (neus/'utils/mlp_weights.txt').write_text('0');(neus/'configs/nerf/workspace_mask002.json').write_text('{}')
@@ -59,10 +92,10 @@ class AssetsTest(unittest.TestCase):
             with patch('backend.mesh_export.run_process'),patch('backend.mesh_export.render_dataset',side_effect=render),patch('backend.mesh_export.run_neus2',side_effect=reconstruct):
                 result=generate_mesh(engine,options,lambda *a:None,threading.Event())
             self.assertEqual(result['format'],'assets');item=result['items'][0]
-            self.assertEqual({p.name for p in Path(item['directory']).iterdir()},{'gaussians.ply','point_cloud.ply','ID_1_Duck.obj'})
-            self.assertEqual({f['kind'] for f in item['files']},{'gaussians','point_cloud','mesh'})
+            self.assertEqual({p.name for p in Path(item['directory']).iterdir()},{'gaussians.ply','point_cloud.ply','point_cloud.glb','ID_1_Duck.obj'})
+            self.assertEqual({f['kind'] for f in item['files']},{'gaussians','point_cloud','point_cloud_glb','mesh'})
             with zipfile.ZipFile(result['archive_path']) as archive:
-                self.assertEqual(set(archive.namelist()),{'ID_1/gaussians.ply','ID_1/point_cloud.ply','ID_1/ID_1_Duck.obj','manifest.json'})
+                self.assertEqual(set(archive.namelist()),{'ID_1/gaussians.ply','ID_1/point_cloud.ply','ID_1/point_cloud.glb','ID_1/ID_1_Duck.obj','manifest.json'})
                 self.assertIsNone(archive.testzip());manifest=json.loads(archive.read('manifest.json'));self.assertEqual(manifest['items'][0]['gaussian_count'],2)
             self.assertTrue((Path(result['output_directory'])/'.work/ID_1/dataset').is_dir())
 

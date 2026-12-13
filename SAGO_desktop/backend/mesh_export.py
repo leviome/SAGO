@@ -294,6 +294,8 @@ def generate_mesh(engine, data, progress, cancel):
         if include_assets:
             for path in batch.glob('ID_*/*.ply'):
                 path.unlink(missing_ok=True)
+            for path in batch.glob('ID_*/point_cloud.glb'):
+                path.unlink(missing_ok=True)
             (batch/'assets.zip').unlink(missing_ok=True)
             (batch/'manifest.json').unlink(missing_ok=True)
         if failures and isinstance(error, Cancelled):

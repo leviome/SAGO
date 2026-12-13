@@ -110,6 +110,21 @@ class NativeTest(unittest.TestCase):
         self.window.close();spin_until(lambda:not self.window.bridge.thread.isRunning())
         self.window.deleteLater();APP.processEvents()
         self.settings_patch.stop();self.write_patch.stop();self.temp.cleanup()
+    def test_glb_button_exports_current_selection(self):
+        w = self.window
+        spin_until(lambda: not w.bridge.busy)
+        self.assertFalse(w.glb_export.isEnabled())
+        self.engine.state['selected'] = 2
+        w.present(self.engine.frame())
+        w.update_controls()
+        self.assertTrue(w.glb_export.isEnabled())
+        with patch.object(w, 'call') as call, patch.object(w, 'save_asset') as save:
+            w.glb_export.click()
+            action, data, done = call.call_args.args
+            self.assertEqual((action, data['kind']), ('export', 'glb'))
+            done({'download': '/downloads/object.glb'})
+            save.assert_called_once_with(w.output / 'object.glb', 'point_cloud.glb')
+
     def test_mesh_selection_settings_and_result_dialog(self):
         w=self.window;spin_until(lambda:not w.bridge.busy)
         self.assertFalse(w.mesh_export.isEnabled())

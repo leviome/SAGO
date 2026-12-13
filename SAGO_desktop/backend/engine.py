@@ -1023,12 +1023,18 @@ class Engine:
         kind = data.get('kind', 'ply')
         name = uuid.uuid4().hex
         with self.torch.no_grad():
-            if kind in ('ply', 'mask'):
+            if kind in ('ply', 'glb', 'mask'):
                 if self.selection is None or not bool(self.selection.any()):
                     raise ValueError('请先创建非空选区')
                 if kind == 'ply':
                     path = self.output / (name + '.ply')
                     self.utils.masking_for_fg(self.model, self.selection, save_name=str(path))
+                elif kind == 'glb':
+                    from backend.assets_export import write_point_cloud_glb
+                    path = self.output / (name + '.glb')
+                    xyz = self.model.get_xyz[self.selection].detach().cpu().numpy()
+                    dc = self.model._features_dc[self.selection, 0, :].detach().cpu().numpy()
+                    write_point_cloud_glb(path, xyz, dc)
                 else:
                     path = self.output / (name + '.npy')
                     np.save(path, self.selection.cpu().numpy())

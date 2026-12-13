@@ -226,6 +226,8 @@ class MainWindow(QMainWindow):
         self.semantic_results=QLabel();self.semantic_results.setWordWrap(True);self.semantic_results.setTextFormat(Qt.PlainText);self.semantic_results.setTextInteractionFlags(Qt.TextSelectableByMouse);semantic.addWidget(self.semantic_results)
         self.semantic_signature=None;self.semantic_report=None
         exports=self.section(right,'Export')
+        self.glb_export=self.button('Export colored point cloud GLB',lambda:self.export('glb'))
+        exports.addWidget(self.glb_export)
         for key,kind in (('Export object PLY','ply'),('Export 3D mask','mask'),('Export image','image'),('Export 2D mask','mask2d')):
             exports.addWidget(self.button(key,lambda k=kind:self.export(k)))
         self.assets_export=self.button('Export assets',lambda:self.export_mesh(True))
@@ -464,6 +466,7 @@ class MainWindow(QMainWindow):
         self.add_id.setEnabled(bool(self.state.get('selected')) and not busy and not editing)
         for button in (self.complete_cube,self.complete_cylinder):button.setEnabled(bool(self.state.get('selected')) and not busy and not editing)
         self.gif_current.setEnabled(bool(self.state.get('selected')) and not busy)
+        self.glb_export.setEnabled(bool(self.state.get('selected')) and not busy)
         self.mesh_export.setEnabled(bool(self.state.get('objects')) and not busy)
         self.assets_export.setEnabled(self.mesh_export.isEnabled())
         self.gif_all.setEnabled(bool(self.state.get('objects')) and not busy)
@@ -794,7 +797,8 @@ class MainWindow(QMainWindow):
         data={'kind':kind,'mode':self.mode}
         if kind=='mask2d':data.update(capture=self.capture,level=self.level)
         def done(result):
-            path=self.local_asset(result['download']);self.message(f"{self.text('Files saved to:')} {path}");self.save_asset(path)
+            path=self.local_asset(result['download']);self.message(f"{self.text('Files saved to:')} {path}")
+            self.save_asset(path, 'point_cloud.glb' if kind == 'glb' else path.name)
         self.call('export',data,done)
     def rag_api(self):
         return dict(base_url=self.rag_base.text().strip(),model=self.rag_model.text().strip(),key=self.rag_key.text())
@@ -954,7 +958,7 @@ class MainWindow(QMainWindow):
         if self.bridge.busy or not self.state.get('objects'):return
         dialog=QDialog(self);dialog.setWindowTitle(self.text('Export assets' if include_assets else 'Export object meshes'));dialog.resize(540,760)
         layout=QVBoxLayout(dialog)
-        note=self.label('Save each object’s Gaussian PLY, point cloud PLY and mesh in one folder, with a ZIP download.' if include_assets else 'Choose objects; export one OBJ per ID. Selected objects are reconstructed in parallel; this takes longer than segmentation.');note.setWordWrap(True);layout.addWidget(note)
+        note=self.label('Save each object’s Gaussian PLY, PLY and GLB point clouds, and mesh in one folder, with a ZIP download.' if include_assets else 'Choose objects; export one OBJ per ID. Selected objects are reconstructed in parallel; this takes longer than segmentation.');note.setWordWrap(True);layout.addWidget(note)
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setMinimumHeight(120);scroll.setMaximumHeight(220)
         content=QWidget();choices=QVBoxLayout(content);checks=[]
         for obj in self.state['objects']:

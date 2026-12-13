@@ -186,10 +186,13 @@ Meshes are saved under the application's output directory as `mesh-<run-id>/ID_<
 
 ### Export object assets
 
+To save the current foreground as a colored point cloud, click **Export → Export colored point cloud GLB**. For a saved object, choose its row and click **Select** first. The GLB stores one point per selected Gaussian in scene coordinates. Its vertex colors follow the `tag_widget.py` mapping `clip((features_dc + 1) / 2, 0, 1)`. This export runs independently of mesh reconstruction.
+
 Select **Export assets** in the Export panel, choose saved object IDs, and start export. The same mesh settings and parallel reconstruction workers are used. Each object gets one folder containing:
 
 - `gaussians.ply`: the object's complete Gaussian splat parameters, including spherical harmonics, opacity, scale and rotation.
 - `point_cloud.ply`: conventional XYZ/RGB points at the selected Gaussian centers. RGB comes from degree-zero spherical harmonics; this is not a mesh surface sample.
-- `ID_<number>_<name>.obj`: the reconstructed triangle mesh, in the same scene coordinates as the other two files.
+- `point_cloud.glb` contains the same points and colors as the standalone GLB export.
+- `ID_<number>_<name>.obj`: the reconstructed triangle mesh, in the same scene coordinates as the point clouds.
 
-The run is saved as `outputs/assets-<run-id>/ID_<number>/` (relative to the application's configured output directory). A manifest records object IDs and file paths. Web provides individual downloads and **Download all assets ZIP**; Desktop provides individual **Save as…**, **Save assets ZIP…**, and **Open output folder**. The ZIP contains the three asset files per object and the manifest, excluding intermediate renders and training data. Intermediate files are kept separately under `.work/` for diagnosis. Asset export includes mesh reconstruction and requires the configured mesh exporting runtime. Cancellation or failure removes that batch's final assets. Original IDs and scene knowledge are unchanged.
+The run is saved as `outputs/assets-<run-id>/ID_<number>/` (relative to the application's configured output directory). A manifest records object IDs and file paths. Web provides individual downloads and **Download all assets ZIP**; Desktop provides individual **Save as…**, **Save assets ZIP…**, and **Open output folder**. The Desktop ZIP contains all four assets per object and the manifest, excluding intermediate renders and training data. Intermediate files are kept separately under `.work/` for diagnosis. Asset export includes mesh reconstruction and requires the configured mesh exporting runtime. Cancellation or failure removes that batch's final assets. Original IDs and scene knowledge are unchanged.
