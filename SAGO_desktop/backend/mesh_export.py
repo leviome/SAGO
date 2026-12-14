@@ -167,8 +167,8 @@ def render_dataset(engine, selection, folder, options, progress, cancel):
 
 
 def generate_mesh(engine, data, progress, cancel):
+    from backend.assets_export import ASSET_TYPES, save_object_assets
     from backend.engine import Cancelled
-    from backend.mesh_distillation import MeshDistillation
     engine.require_scene()
     requested = data.get('ids')
     if not isinstance(requested, list) or not requested or any(not isinstance(key, str) for key in requested):
@@ -180,19 +180,27 @@ def generate_mesh(engine, data, progress, cancel):
     include_assets = data.get('include_assets', False)
     if type(include_assets) is not bool:
         raise ValueError('Invalid asset export option')
-    options = settings(data)
+    asset_types = data.get('asset_types', list(ASSET_TYPES)) if include_assets else ['mesh']
+    if not isinstance(asset_types, list) or not asset_types or any(
+            not isinstance(kind, str) or kind not in ASSET_TYPES for kind in asset_types):
+        raise ValueError('Select one or more valid asset types')
+    export_mesh = 'mesh' in asset_types
     started = time.perf_counter()
     engine.output.mkdir(parents=True, exist_ok=True)
     # Preflight import before spending time on any multi-view rendering.
-    progress(0, 'Checking mesh exporting environment')
-    with tempfile.TemporaryDirectory(prefix='mesh-check-', dir=engine.output) as temporary:
-        run_process([str(options['python_executable']), str(ROOT/'scripts/neus2-mesh.py'),
-            '--root', str(options['neus2_root']), '--probe'], temporary, Path(temporary)/'probe.log', progress, cancel)
+    workers = 1
+    if export_mesh:
+        from backend.mesh_distillation import MeshDistillation
+        options = settings(data)
+        workers = min(options['parallel_jobs'], len(objects))
+        progress(0, 'Checking mesh exporting environment')
+        with tempfile.TemporaryDirectory(prefix='mesh-check-', dir=engine.output) as temporary:
+            run_process([str(options['python_executable']), str(ROOT/'scripts/neus2-mesh.py'),
+                '--root', str(options['neus2_root']), '--probe'], temporary, Path(temporary)/'probe.log', progress, cancel)
     batch = engine.output/(('assets-' if include_assets else 'mesh-')+uuid.uuid4().hex)
     batch.mkdir()
     # Rendering stays on the engine thread. Each reconstruction worker owns an
     # independent external process and directory; no engine/GPU tensors cross threads.
-    workers = min(options['parallel_jobs'], len(objects))
     values = [0.0]*len(objects)
     lock = threading.Lock()
     stopped = threading.Event()
@@ -239,6 +247,7 @@ def generate_mesh(engine, data, progress, cancel):
             raise
 
     try:
+        items = []
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='sago-mesh') as pool:
             futures = []
             try:
@@ -247,16 +256,20 @@ def generate_mesh(engine, data, progress, cancel):
                     selection = engine.object_mask(obj['number'])
                     if not bool(selection.any()):
                         raise ValueError(f"Object ID {obj['number']} has no Gaussians")
-                    stem = re.sub(r'[\x00-\x1f<>:"/\\|?*]', '_', obj['name']).strip(' .')[:80] or 'Object'
-                    filename = f"ID_{obj['number']}_{stem}.obj"
                     folder = batch/f"ID_{obj['number']}"
                     folder.mkdir()
-                    work = batch/'.work'/folder.name if include_assets else folder
                     assets = None
                     if include_assets:
-                        from backend.assets_export import save_object_assets
                         report(index, 0, 'Saving Gaussian and point cloud assets')
-                        assets = save_object_assets(engine, selection, folder, batch_cancel)
+                        assets = save_object_assets(engine, selection, folder, batch_cancel, asset_types)
+                        if not export_mesh:
+                            items.append(dict(id=obj['id'], number=obj['number'], name=obj['name'],
+                                directory=str(folder.resolve()), coordinate_space='scene', **assets))
+                            report(index, 100, 'Assets exported')
+                            continue
+                    stem = re.sub(r'[\x00-\x1f<>:"/\\|?*]', '_', obj['name']).strip(' .')[:80] or 'Object'
+                    filename = f"ID_{obj['number']}_{stem}.obj"
+                    work = batch/'.work'/folder.name if include_assets else folder
                     report(index, 0, 'Preparing mesh views')
                     count = render_dataset(engine, selection, work/'dataset', options,
                         lambda value, message, i=index: report(i, value*.3, message), batch_cancel)
@@ -264,7 +277,7 @@ def generate_mesh(engine, data, progress, cancel):
                         name=f"ID_{obj['number']}", output_obj=folder/filename,
                         **{key:options[key] for key in ('neus2_root','python_executable','network','steps','marching_cubes_resolution')})
                     futures.append(pool.submit(reconstruct, index, obj, pipeline, count, filename, assets))
-                items = [future.result() for future in futures]
+                items.extend(future.result() for future in futures)
             except BaseException:
                 stopped.set()
                 for future in futures:
@@ -274,7 +287,7 @@ def generate_mesh(engine, data, progress, cancel):
         result = dict(items=items, generation_seconds=time.perf_counter()-started,
             output_directory=str(batch.resolve()), coordinate_space='scene', format='obj', parallel_jobs=workers)
         if include_assets:
-            result.update(format='assets', filename='SAGO_assets.zip',
+            result.update(format='assets', filename='SAGO_assets.zip', asset_types=asset_types,
                 archive_path=str((batch/'assets.zip').resolve()),
                 download='/downloads/'+batch.name+'/assets.zip?filename=SAGO_assets.zip',
                 point_cloud_description='Gaussian centers with view-independent degree-zero SH colors')
@@ -285,7 +298,7 @@ def generate_mesh(engine, data, progress, cancel):
             archive_assets(batch, items, cancel)
             check_cancel(cancel)
         result['generation_seconds'] = time.perf_counter()-started
-        progress(100, 'Mesh export complete')
+        progress(100, 'Asset export complete' if include_assets else 'Mesh export complete')
         return result
     except BaseException as error:
         # Never present a partial batch as a completed export. Keep logs/data for debugging.

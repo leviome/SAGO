@@ -1,6 +1,7 @@
 """Asset folders contain complete splat parameters, ordinary colored points, and a mesh."""
 import json
 from pathlib import Path
+from itertools import combinations
 import struct
 import sys
 import tempfile
@@ -14,7 +15,7 @@ import numpy as np
 from plyfile import PlyData, PlyElement
 import torch
 
-from backend.assets_export import save_object_assets
+from backend.assets_export import ASSET_TYPES, save_object_assets
 from backend.engine import Cancelled, Engine
 from backend.mesh_export import generate_mesh
 from test_mesh_export import dataset
@@ -66,7 +67,7 @@ class AssetsTest(unittest.TestCase):
                 values['opacity']=-2.;values['scale_0']=-3.;values['f_dc_0']=target._features_dc[:,0,0].numpy()
                 PlyData([PlyElement.describe(values,'vertex')]).write(path)
             target.save_ply=save;return target
-        engine=SimpleNamespace(output=root/'out',torch=torch,model=object(),utils=SimpleNamespace(masking_for_fg=subset),
+        engine=SimpleNamespace(output=root/'out',torch=torch,model=SimpleNamespace(get_xyz=xyz,_features_dc=dc),utils=SimpleNamespace(masking_for_fg=subset),
             objects=[dict(id='a',number=1,name='Duck',hidden=True)],require_scene=lambda:None,object_mask=lambda number:torch.tensor([True,True,False]))
         options=dict(ids=['a'],include_assets=True,neus2_root=str(neus),neus2_python=sys.executable,steps=100,size=128,views_per_orbit=8,resolution=64)
         return engine,options
@@ -110,6 +111,39 @@ class AssetsTest(unittest.TestCase):
                 with self.assertRaises(Cancelled):generate_mesh(engine,options,lambda *a:None,event)
             batch=next(engine.output.glob('assets-*'));self.assertEqual(list((batch/'ID_1').iterdir()),[])
             self.assertFalse((batch/'assets.zip').exists());self.assertFalse((batch/'manifest.json').exists())
+
+    def test_selected_files_in_folder_manifest_and_zip(self):
+        filenames = dict(gaussians='gaussians.ply', point_cloud='point_cloud.ply',
+                         point_cloud_glb='point_cloud.glb', mesh='ID_1_Duck.obj')
+        def render(engine, selection, path, options, progress, cancel):
+            dataset(path)
+            return 32
+        def reconstruct(pipeline, progress, cancel):
+            raw = pipeline.output_dir/'raw.obj'
+            raw.write_text('v 0 0 0\nv .1 0 0\nv 0 .1 0\nf 1 2 3\n')
+            return raw
+        with tempfile.TemporaryDirectory() as tmp:
+            engine, options = self.fixture(tmp)
+            for size in range(1, len(ASSET_TYPES) + 1):
+                for kinds in combinations(ASSET_TYPES, size):
+                    with self.subTest(kinds=kinds), patch('backend.mesh_export.run_process') as probe, \
+                            patch('backend.mesh_export.render_dataset', side_effect=render) as renders, \
+                            patch('backend.mesh_export.run_neus2', side_effect=reconstruct) as meshes:
+                        data = dict(options, asset_types=list(kinds))
+                        if 'mesh' not in kinds:
+                            data['neus2_root'] = '/missing-neus2'
+                        result = generate_mesh(engine, data, lambda *a: None, threading.Event())
+                        self.assertEqual((probe.called, renders.called, meshes.called), ('mesh' in kinds,) * 3)
+                        folder = Path(result['items'][0]['directory'])
+                        names = {filenames[kind] for kind in kinds}
+                        self.assertEqual({p.name for p in folder.iterdir()}, names)
+                        with zipfile.ZipFile(result['archive_path']) as archive:
+                            self.assertEqual(set(archive.namelist()), {'ID_1/'+n for n in names} | {'manifest.json'})
+                            manifest = json.loads(archive.read('manifest.json'))
+                            self.assertEqual({f['kind'] for f in manifest['items'][0]['files']}, set(kinds))
+            for invalid in ([], ['other'], 'mesh'):
+                with self.assertRaises(ValueError):
+                    generate_mesh(engine, dict(options, asset_types=invalid), lambda *a: None, threading.Event())
 
 
 if __name__=='__main__':unittest.main()

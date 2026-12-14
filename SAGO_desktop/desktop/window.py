@@ -7,7 +7,7 @@ from urllib.parse import unquote, urlsplit
 from PySide6.QtCore import Qt, QTimer, QSignalBlocker, QSize, QUrl, QEvent
 from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence, QMovie, QPixmap, QColor
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QFormLayout, QSplitter, QScrollArea, QPushButton, QLabel, QLineEdit, QComboBox,
+    QFormLayout, QGridLayout, QSplitter, QScrollArea, QPushButton, QLabel, QLineEdit, QComboBox,
     QSpinBox, QDoubleSpinBox, QCheckBox, QToolButton, QProgressBar, QFileDialog,
     QMessageBox, QInputDialog, QDialog, QDialogButtonBox, QSizePolicy, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView, QTabWidget, QColorDialog)
@@ -103,7 +103,8 @@ class MainWindow(QMainWindow):
         self.path.returnPressed.connect(lambda:self.load_scene(self.path.text()))
         scene.addWidget(self.path);scene.addWidget(self.button('Open PLY…',lambda:self.load_scene(self.path.text()) if self.path.text() else self.open_file()))
         self.recent=QComboBox();self.refresh_recent();self.recent.activated.connect(lambda i:self.load_scene(self.recent.itemData(i)) if self.recent.itemData(i) else None)
-        self.field(scene,'Recent scenes',self.recent);scene.addWidget(self.button('Clear recent',self.clear_recent));self.scene_info=QLabel('—');self.scene_info.setWordWrap(True);scene.addWidget(self.scene_info)
+        self.field(scene,'Recent scenes',self.recent)
+        self.scene_info=QLabel('—');self.scene_info.setWordWrap(True);scene.addWidget(self.scene_info)
         camera=self.section(left,'Camera');self.preset=QComboBox();self.preset.activated.connect(self.camera_preset)
         self.field(camera,'Original camera',self.preset)
         self.fov=self.spin(50,5,150);self.size=self.combo([('Auto',None)]+[(str(n),n) for n in (512,768,1024,1536,1920,2560)]);self.size.activated.connect(self.refresh)
@@ -494,8 +495,6 @@ class MainWindow(QMainWindow):
     def refresh_recent(self):
         self.recent.clear();self.recent.addItem('—',None)
         for path in self.settings.get('recent',[]):self.recent.addItem(path,path)
-    def clear_recent(self):
-        self.settings['recent']=[];write_config(self.settings);self.refresh_recent()
 
     def load_scene(self,path):
         if self.bridge.busy or not path:return
@@ -958,7 +957,7 @@ class MainWindow(QMainWindow):
         if self.bridge.busy or not self.state.get('objects'):return
         dialog=QDialog(self);dialog.setWindowTitle(self.text('Export assets' if include_assets else 'Export object meshes'));dialog.resize(540,760)
         layout=QVBoxLayout(dialog)
-        note=self.label('Save each object’s Gaussian PLY, PLY and GLB point clouds, and mesh in one folder, with a ZIP download.' if include_assets else 'Choose objects; export one OBJ per ID. Selected objects are reconstructed in parallel; this takes longer than segmentation.');note.setWordWrap(True);layout.addWidget(note)
+        note=self.label('Choose the objects to export.' if include_assets else 'Choose objects; export one OBJ per ID. Selected objects are reconstructed in parallel; this takes longer than segmentation.');note.setWordWrap(True);layout.addWidget(note)
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setMinimumHeight(120);scroll.setMaximumHeight(220)
         content=QWidget();choices=QVBoxLayout(content);checks=[]
         for obj in self.state['objects']:
@@ -966,6 +965,17 @@ class MainWindow(QMainWindow):
             choices.addWidget(check);checks.append((obj['id'],check))
         scroll.setWidget(content);layout.addWidget(scroll)
         row=QHBoxLayout();row.addWidget(self.button('Select all',lambda:[c.setChecked(True) for _,c in checks]));row.addWidget(self.button('Select none',lambda:[c.setChecked(False) for _,c in checks]));layout.addLayout(row)
+        asset_checks = {}
+        if include_assets:
+            from backend.assets_export import ASSET_TYPES
+            layout.addWidget(QLabel(self.text('Assets to export')))
+            grid = QGridLayout()
+            layout.addLayout(grid)
+            for index, (kind, title) in enumerate(ASSET_TYPES.items()):
+                checkbox = QCheckBox(self.text(title))
+                checkbox.setChecked(True)
+                grid.addWidget(checkbox, index // 2, index % 2)
+                asset_checks[kind] = checkbox
         saved=self.settings.get('mesh_export',{})
         root=QLineEdit(saved.get('neus2_root',''));root.setPlaceholderText('Auto')
         python=QLineEdit(saved.get('neus2_python',''));python.setPlaceholderText('Auto')
@@ -975,28 +985,47 @@ class MainWindow(QMainWindow):
         size=self.combo([(str(n),n) for n in (256,512,768)]);size.setCurrentIndex(max(0,size.findData(saved.get('size',512))))
         views=self.spin(saved.get('views_per_orbit',72),8,144)
         parallel=self.spin(saved.get('parallel_jobs',2),1,4)
-        for key,widget in [('Mesh exporting directory',root),('Mesh exporting Python executable',python),('Mesh exporting network configuration',network),('Training steps',steps),('Mesh resolution',resolution),('View resolution',size),('Views per orbit',views),('Parallel exports',parallel)]:self.field(layout,key,widget)
-        note=self.label('Four orbits at 0°, 20°, 30°, 60°. Leave paths blank to use environment variables or automatic discovery.');note.setWordWrap(True);layout.addWidget(note)
-        layout.addWidget(self.label('Each parallel job uses its own GPU memory'))
+        mesh_panel = QWidget()
+        mesh_form = QFormLayout(mesh_panel)
+        layout.addWidget(mesh_panel)
+        for key,widget in [('Mesh exporting directory',root),('Mesh exporting Python executable',python),('Mesh exporting network configuration',network),('Training steps',steps),('Mesh resolution',resolution),('View resolution',size),('Views per orbit',views),('Parallel exports',parallel)]:
+            mesh_form.addRow(self.text(key), widget)
+        note=self.label('Four orbits at 0°, 20°, 30°, 60°. Leave paths blank to use environment variables or automatic discovery.');note.setWordWrap(True);mesh_form.addRow(note)
+        mesh_form.addRow(self.label('Each parallel job uses its own GPU memory'))
+        if include_assets:
+            asset_checks['mesh'].toggled.connect(mesh_panel.setVisible)
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel);layout.addWidget(buttons)
         buttons.rejected.connect(dialog.reject)
-        def accept():
-            if not any(c.isChecked() for _,c in checks):
-                QMessageBox.information(dialog,self.text('Export object meshes'),self.text('Select at least one foreground object'));return
-            dialog.accept()
-        buttons.accepted.connect(accept)
+        def update_ok():
+            objects_selected = any(c.isChecked() for _, c in checks)
+            assets_selected = not include_assets or any(c.isChecked() for c in asset_checks.values())
+            buttons.button(QDialogButtonBox.Ok).setEnabled(objects_selected and assets_selected)
+        for check in [c for _, c in checks] + list(asset_checks.values()):
+            check.toggled.connect(update_ok)
+        update_ok()
+        buttons.accepted.connect(dialog.accept)
         if dialog.exec()!=QDialog.Accepted:return
         data=dict(neus2_root=root.text().strip(),neus2_python=python.text().strip(),network=network.text().strip(),steps=steps.value(),resolution=resolution.currentData(),size=size.currentData(),views_per_orbit=views.value(),parallel_jobs=parallel.value())
         self.settings['mesh_export']=data.copy();write_config(self.settings)
         data['ids']=[key for key,c in checks if c.isChecked()]
         data['include_assets']=include_assets
+        if include_assets:
+            data['asset_types'] = [kind for kind, check in asset_checks.items() if check.isChecked()]
         def done(result):
             assets=result.get('format')=='assets'
             report=QDialog(self);report.setWindowTitle(self.text('Asset export complete' if assets else 'Mesh export complete'));report.resize(600,440);body=QVBoxLayout(report)
             body.addWidget(QLabel(self.text('Exported assets for {0} objects · {1} s' if assets else 'Exported {0} meshes · {1} s').format(len(result['items']),f"{result['generation_seconds']:.2f}")))
             scroller=QScrollArea();scroller.setWidgetResizable(True);content=QWidget();rows=QVBoxLayout(content)
             for item in result['items']:
-                path=Path(item['saved_path']);label=QLabel(f"{item['filename']}\n"+self.text('{0} vertices · {1} faces').format(item['vertices'],item['faces'])+f"\n{path}")
+                if assets:
+                    title = f"ID {item['number']} · {item['name']}"
+                    path = item['directory']
+                else:
+                    title = item['filename']
+                    path = item['saved_path']
+                if 'vertices' in item:
+                    title += '\n' + self.text('{0} vertices · {1} faces').format(item['vertices'], item['faces'])
+                label = QLabel(f"{title}\n{path}")
                 label.setWordWrap(True);label.setTextFormat(Qt.PlainText);label.setTextInteractionFlags(Qt.TextSelectableByMouse);rows.addWidget(label)
                 for file in item['files'] if assets else [item]:
                     rows.addWidget(self.button(file['filename']+' · '+self.text('Save as…'),lambda p=Path(file['saved_path']),n=file['filename']:self.save_asset(p,n)))

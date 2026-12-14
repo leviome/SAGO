@@ -69,8 +69,7 @@ Desktop additionally provides automatic high-DPI rendering, **C** to cancel the 
 
 ## Models and releases
 
-The latest Linux installer is [**v1.5.1**](https://github.com/leviome/SAGO/releases/tag/v1.5.1), named `sago-desktop_1.5.1_amd64.deb`. Web and Desktop support **Export assets**: Gaussian PLY, colored point cloud PLY and mesh OBJ in one folder per object, with a batch ZIP. Multiple objects reconstruct in parallel. NeuS2 is configured as a separate mesh exporting runtime.
-
+Desktop **v1.6.0** adds colored GLB point clouds and lets you select the asset formats for each export. Each selected object gets its own folder in the batch ZIP. Selecting OBJ runs mesh reconstruction. See the [Desktop build instructions](SAGO_desktop/README.md#debian-package) to build the v1.6.0 Linux installer.
 
 Model checkpoints, scenes, virtual environments, caches, generated outputs (apart from the curated gallery in `assets/`), and Debian packages are **not stored in Git**. Download model weights from the upstream projects as described in each application's model guide:
 

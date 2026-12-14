@@ -9,6 +9,14 @@ import numpy as np
 from plyfile import PlyData, PlyElement
 
 
+ASSET_TYPES = {
+    'gaussians': 'Gaussian PLY',
+    'point_cloud': 'Colored point cloud (PLY)',
+    'point_cloud_glb': 'Colored point cloud (GLB)',
+    'mesh': 'Reconstructed mesh (OBJ)',
+}
+
+
 def file_record(output, path, kind):
     path = Path(path)
     relative = path.relative_to(output).as_posix()
@@ -58,32 +66,43 @@ def write_point_cloud_glb(path, xyz, dc):
         pending.unlink(missing_ok=True)
 
 
-def save_object_assets(engine, selection, folder, cancel):
+def write_point_cloud_ply(path, xyz, dc):
+    if not np.isfinite(xyz).all() or not np.isfinite(dc).all():
+        raise ValueError('Invalid object coordinates or colors for asset export')
+    # The degree-zero spherical harmonic is view-independent RGB.
+    rgb = np.rint(np.clip(.5 + .28209479177387814*dc, 0, 1)*255).astype(np.uint8)
+    vertices = np.empty(len(xyz), dtype=[(key, '<f4') for key in ('x','y','z')]+
+        [(key, 'u1') for key in ('red','green','blue')])
+    for axis, key in enumerate(('x','y','z')):
+        vertices[key] = xyz[:, axis]
+    for channel, key in enumerate(('red','green','blue')):
+        vertices[key] = rgb[:, channel]
+    PlyData([PlyElement.describe(vertices, 'vertex')], text=False).write(str(path))
+
+
+def save_object_assets(engine, selection, folder, cancel, asset_types=ASSET_TYPES):
     from backend.mesh_export import check_cancel
+    files = []
     check_cancel(cancel)
     with engine.torch.no_grad():
-        target = engine.utils.masking_for_fg(engine.model, selection.clone())
-        target.save_ply(str(folder/'gaussians.ply'))
-        check_cancel(cancel)
-        xyz = target.get_xyz.detach().cpu().numpy()
-        dc = target._features_dc.detach().cpu().numpy()[:, 0, :]
-        # The degree-zero spherical harmonic is view-independent RGB.
-        rgb = np.rint(np.clip(.5 + .28209479177387814*dc, 0, 1)*255).astype(np.uint8)
-        if not np.isfinite(xyz).all() or not np.isfinite(dc).all():
-            raise ValueError('Invalid object coordinates or colors for asset export')
-        vertices = np.empty(len(xyz), dtype=[(key, '<f4') for key in ('x','y','z')]+
-            [(key, 'u1') for key in ('red','green','blue')])
-        for axis, key in enumerate(('x','y','z')):
-            vertices[key] = xyz[:, axis]
-        for channel, key in enumerate(('red','green','blue')):
-            vertices[key] = rgb[:, channel]
-        PlyData([PlyElement.describe(vertices, 'vertex')], text=False).write(str(folder/'point_cloud.ply'))
-        check_cancel(cancel)
-        write_point_cloud_glb(folder/'point_cloud.glb', xyz, dc)
+        if 'gaussians' in asset_types:
+            target = engine.utils.masking_for_fg(engine.model, selection.clone())
+            path = folder/'gaussians.ply'
+            target.save_ply(str(path))
+            files.append(file_record(engine.output, path, 'gaussians'))
+        if 'point_cloud' in asset_types or 'point_cloud_glb' in asset_types:
+            check_cancel(cancel)
+            xyz = engine.model.get_xyz[selection].detach().cpu().numpy()
+            dc = engine.model._features_dc[selection, 0, :].detach().cpu().numpy()
+            for kind, name, writer in [('point_cloud', 'point_cloud.ply', write_point_cloud_ply),
+                                       ('point_cloud_glb', 'point_cloud.glb', write_point_cloud_glb)]:
+                if kind in asset_types:
+                    check_cancel(cancel)
+                    path = folder/name
+                    writer(path, xyz, dc)
+                    files.append(file_record(engine.output, path, kind))
     check_cancel(cancel)
-    return dict(gaussian_count=len(xyz), files=[file_record(engine.output, folder/'gaussians.ply', 'gaussians'),
-        file_record(engine.output, folder/'point_cloud.ply', 'point_cloud'),
-        file_record(engine.output, folder/'point_cloud.glb', 'point_cloud_glb')])
+    return dict(gaussian_count=int(selection.sum()), files=files)
 
 
 def archive_assets(batch, items, cancel):

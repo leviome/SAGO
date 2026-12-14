@@ -27,14 +27,14 @@ Run source and build commands from `SAGO_desktop/`. Checkpoints and virtual envi
 
 ## Debian package
 
-Desktop **v1.5.1** adds **Export assets**: each selected object is saved in one folder with its Gaussian PLY, colored point cloud PLY and reconstructed mesh OBJ, plus a ZIP for the whole batch. It includes the parallel **Mesh exporting** workflow introduced in v1.5.0 and the GaussianRAG API prototype from v1.1.12. NeuS2 remains a separate mesh exporting runtime and is not bundled. SAM2 weights remain external and download on first use.
+Desktop **v1.6.0** can export the selected foreground as a colored GLB point cloud. In **Export assets**, choose any combination of Gaussian PLY, colored PLY, colored GLB and mesh OBJ for each batch. Only OBJ export requires the separate mesh reconstruction runtime.
 
 Desktop **1.1.11** adds four-view CLIP semantic object retrieval with automatic top-match coloring and an up-aligned 3D bbox. It also includes Cube/cylinder foreground completion, Esc to exit, black/white backgrounds, live right-drag panning and WASD roaming. Model weights remain external and are downloaded on first use.
 
-Download `sago-desktop_1.5.1_amd64.deb` and its checksum from the [Desktop release](https://github.com/leviome/SAGO/releases/tag/v1.5.1). Run the installation command from the download directory. A local build writes the installer under `dist/`.
+Build the Debian package from the **v1.6.0** source tag using the build command below. Run the installation command from the resulting `dist/` directory.
 
 ```bash
-sudo dpkg -i ./sago-desktop_1.5.1_amd64.deb
+sudo dpkg -i ./sago-desktop_1.6.0_amd64.deb
 # If system libraries are missing, let apt resolve them:
 sudo apt-get -f install
 sago
@@ -83,7 +83,7 @@ The **Camera** panel provides normalized RGB background controls (0–1) and a c
 
 **Adversarial background** is enabled by default in the 3D segmentation panel. Before mask padding, SAGO samples the selected prompt mask’s one-pixel inner boundary in the original RGB capture. A mean brightness below 0.5 selects white; otherwise black. The same background is used for all six drone tracking inputs and preview renders, while the main viewport keeps its manual color. Turn the option off to use the manual background for drone views too.
 
-- Open a PLY or training scene directory with native file dialogs, drag a PLY into the viewport, choose a recent scene, or pass a path to `sago`.
+- Open a PLY or training scene directory with native file dialogs, drag a PLY into the viewport, choose a recent scene, or pass a path to `sago`. On startup, Desktop opens `~/gaussian-splatting/output/for_seg1` if that directory exists. A scene supplied on the command line takes priority.
 - Drag to orbit, right-drag or Shift-drag to pan continuously, and scroll to zoom. Hold **W/S** to move forward/backward along the viewing direction and **A/D** to strafe. Eye and target translate together; orbit radius and viewing angles stay fixed. Speed scales with the current orbit radius, and diagonal movement is normalized. Releasing a key or leaving the window stops roaming. Text fields, dialogs, prompts, calibration and correction suspend roaming. The viewport fills available space while preserving the rendered aspect ratio. Original scene cameras, FOV, resolution, target and up vector can be selected. Render size defaults to Auto, matching the viewport in physical screen pixels (512–2560 long edge, rounded up in steps of 64). Manual sizes include 512, 768, 1024, 1536, 1920 and 2560. Navigation uses up to 768 pixels and refreshes at the selected quality after 450 ms of inactivity. Prompt and ground capture use the selected quality with fixed pixel coordinates. Image display uses smooth scaling.
 - Press **M** to enter segmentation prompt mode. Left-click foreground points, right-click background points, or draw a box. 2D segmentation updates automatically after each change. Choose the desired candidate and press **P** for six-view Virtual Drone refinement. Padding defaults to 2 pixels.
 - Press **Esc** to exit the application, including when a text field has focus. Running jobs use the existing cancellation/wait flow, and unsaved object IDs retain the Save/Discard/Cancel check. Dialogs keep their normal Esc-to-close behavior.
@@ -188,11 +188,11 @@ Meshes are saved under the application's output directory as `mesh-<run-id>/ID_<
 
 To save the current foreground as a colored point cloud, click **Export → Export colored point cloud GLB**. For a saved object, choose its row and click **Select** first. The GLB stores one point per selected Gaussian in scene coordinates. Its vertex colors follow the `tag_widget.py` mapping `clip((features_dc + 1) / 2, 0, 1)`. This export runs independently of mesh reconstruction.
 
-Select **Export assets** in the Export panel, choose saved object IDs, and start export. The same mesh settings and parallel reconstruction workers are used. Each object gets one folder containing:
+In **Export assets**, choose one or more saved object IDs and check the asset types to include for this run. All four start checked. Each selected object gets its own folder with the chosen files.
 
 - `gaussians.ply`: the object's complete Gaussian splat parameters, including spherical harmonics, opacity, scale and rotation.
 - `point_cloud.ply`: conventional XYZ/RGB points at the selected Gaussian centers. RGB comes from degree-zero spherical harmonics; this is not a mesh surface sample.
 - `point_cloud.glb` contains the same points and colors as the standalone GLB export.
 - `ID_<number>_<name>.obj`: the reconstructed triangle mesh, in the same scene coordinates as the point clouds.
 
-The run is saved as `outputs/assets-<run-id>/ID_<number>/` (relative to the application's configured output directory). A manifest records object IDs and file paths. Web provides individual downloads and **Download all assets ZIP**; Desktop provides individual **Save as…**, **Save assets ZIP…**, and **Open output folder**. The Desktop ZIP contains all four assets per object and the manifest, excluding intermediate renders and training data. Intermediate files are kept separately under `.work/` for diagnosis. Asset export includes mesh reconstruction and requires the configured mesh exporting runtime. Cancellation or failure removes that batch's final assets. Original IDs and scene knowledge are unchanged.
+The run is saved as `outputs/assets-<run-id>/ID_<number>/` (relative to the application's configured output directory). A manifest records object IDs and file paths. Web provides individual downloads and **Download all assets ZIP**; Desktop provides individual **Save as…**, **Save assets ZIP…**, and **Open output folder**. The Desktop ZIP contains the selected assets for each object and the manifest, excluding intermediate renders and training data. Intermediate files are kept separately under `.work/` for diagnosis. Selecting **Reconstructed mesh (OBJ)** enables mesh settings and runs reconstruction with the configured mesh exporting runtime. Gaussian and point cloud exports run directly from the scene. Cancellation or failure removes that batch's final assets. Original IDs and scene knowledge are unchanged.

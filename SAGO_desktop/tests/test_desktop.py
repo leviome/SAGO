@@ -132,7 +132,7 @@ class NativeTest(unittest.TestCase):
         w.present(self.engine.frame());w.update_controls();self.assertTrue(w.mesh_export.isEnabled())
         def choose():
             dialog=QApplication.activeModalWidget()
-            checks=dialog.findChildren(QCheckBox);self.assertEqual(len(checks),2)
+            checks=[c for c in dialog.findChildren(QCheckBox) if c.text().startswith('ID ')];self.assertEqual(len(checks),2)
             checks[0].setChecked(True);checks[1].setChecked(False)
             spins=dialog.findChildren(QSpinBox);spins[0].setValue(500);spins[1].setValue(8)
             dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok).click()
@@ -148,13 +148,31 @@ class NativeTest(unittest.TestCase):
             dialog.reject()
         QTimer.singleShot(50,close_report)
         done(dict(items=[dict(filename='duck.obj',saved_path=str(path),vertices=100,faces=200)],generation_seconds=1.5,output_directory=self.temp.name))
+        def choose_glb():
+            dialog = QApplication.activeModalWidget()
+            checks = [c for c in dialog.findChildren(QCheckBox) if not c.text().startswith('ID ')]
+            self.assertEqual(len(checks), 4)
+            self.assertTrue(all(c.isChecked() for c in checks))
+            ok = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.Ok)
+            for c in checks:
+                c.setChecked(False)
+            self.assertFalse(ok.isEnabled())
+            self.assertFalse(dialog.findChildren(QSpinBox)[0].isVisible())
+            next(c for c in checks if 'GLB' in c.text()).setChecked(True)
+            self.assertTrue(ok.isEnabled())
+            ok.click()
         with patch.object(w,'call',return_value=True) as call:
-            QTimer.singleShot(50,choose);w.export_mesh(True)
+            QTimer.singleShot(50,choose_glb);w.export_mesh(True)
         action,data,done=call.call_args.args
         self.assertTrue(data['include_assets']);self.assertNotIn('include_assets',w.settings['mesh_export'])
-        files=[dict(filename=name,saved_path=str(path)) for name in ('gaussians.ply','point_cloud.ply','duck.obj')]
-        QTimer.singleShot(50,close_report)
-        done(dict(format='assets',items=[dict(filename='duck.obj',saved_path=str(path),vertices=100,faces=200,files=files)],generation_seconds=1.5,output_directory=self.temp.name,archive_path=str(path),filename='assets.zip'))
+        self.assertEqual(data['asset_types'], ['point_cloud_glb'])
+        files=[dict(filename='point_cloud.glb',saved_path=str(path.parent/'point_cloud.glb'))]
+        def close_asset_report():
+            dialog = QApplication.activeModalWidget()
+            self.assertTrue(any('ID 1 · Duck' in label.text() for label in dialog.findChildren(QLabel)))
+            dialog.reject()
+        QTimer.singleShot(50,close_asset_report)
+        done(dict(format='assets',items=[dict(number=1,name='Duck',directory=self.temp.name,files=files)],generation_seconds=1.5,output_directory=self.temp.name,archive_path=str(path),filename='assets.zip'))
 
 
     def test_semantic_build_search_and_edit_locks(self):
