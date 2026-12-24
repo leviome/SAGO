@@ -2,13 +2,64 @@
 
 Official code for **Online Segment 3D Gaussians via Launching Virtual Drones** (ECCV 2026), by Liwei Liao, Rongjie Wang, and Ronggang Wang.
 
-[Paper](https://arxiv.org/abs/2607.01628) · [Web installation](SAGO_web/README.md) · [Desktop installation](SAGO_desktop/README.md) · [Releases](https://github.com/leviome/SAGO/releases)
+[Paper](https://arxiv.org/abs/2607.01628) · [Desktop installation](SAGO_desktop/README.md) · [Web installation](SAGO_web/README.md) · [Releases](https://github.com/leviome/SAGO/releases)
+
+> [!TIP]
+> **We recommend [SAGO Desktop](SAGO_desktop/README.md) · 推荐使用 Desktop 版。** Use the native app for interactive segmentation and the Desktop scripts to reproduce the results below. [Linux setup](SAGO_desktop/README.md#linux--run-from-source) · [macOS preview](SAGO_desktop/MACOS.md)
 
 SAGO turns 2D object prompts into 3D Gaussian selections, then refines them from multiple Virtual Drone viewpoints. This repository contains two complete applications. Each includes its own renderer and segmentation backend and can run independently of the other.
 
 <h2 align="center">Why SAGO?<br>Segment in under a second. No per-scene optimization required.</h2>
 
 ![24 segmented 3D objects in a 12-column, 2-row animated gallery](assets/gallery.gif)
+
+## NVOS on FastGS
+
+We used one box per object in SAGO Desktop. These **prompt tuning results** use carefully selected camera poses and boxes (【精心挑选的相机位姿和提示框】). We used ground-truth scores to choose the views, boxes and SAM2 candidates.
+
+| Scene | mIoU | mAcc |
+|---|---:|---:|
+| Fern | 86.38% | 95.68% |
+| Flower | 97.63% | 99.46% |
+| Fortress | 98.47% | 99.71% |
+| Horns (2 objects) | 96.84% | 99.70% |
+| Leaves | 97.14% | 99.82% |
+| Orchids | 95.87% | 99.31% |
+| T. rex | 91.20% | 98.87% |
+| **Mean over 8 objects** | **95.05%** | **99.03%** |
+
+<details>
+<summary><strong>Details · NVOS reproduction and LERF-Mask results ｜ 详情与复现步骤</strong></summary>
+
+### NVOS reproduction
+
+Horns Center and Horns Left share one reconstruction. Their mIoU / mAcc scores are 98.13% / 99.68% and 95.55% / 99.73%, respectively. The Horns row averages the two objects. The overall mean weights all eight objects equally.
+
+[Camera poses and boxes](SAGO_desktop/desktop/nvos_fastgs.txt) · [Seven FastGS scenes](https://github.com/leviome/SAGO/releases/tag/nvos-fastgs-v1) · [Per-object scores and instructions](SAGO_desktop/README.md#replay-the-fastgs-results)
+
+### LERF-Mask results
+
+We evaluated 23 objects across 61 annotated views. We used one box per object, selected with ground-truth feedback, and fixed mask expansion at 3 pixels. [Table 3 of the paper](https://arxiv.org/pdf/2607.01628#page=11) reports only mIoU for LERF-Mask. We also report pixel accuracy including the background.
+
+| Scene | Paper mIoU | Desktop mIoU | Desktop mAcc |
+|---|---:|---:|---:|
+| Figurines | 93.90% | 93.22% | 99.92% |
+| Ramen | 90.60% | 90.75% | 99.59% |
+| Teatime | 88.60% | 89.88% | 99.70% |
+| **Mean over 3 scenes** | **91.00%** | **91.29%** | **99.74%** |
+
+[Camera poses and boxes](SAGO_desktop/desktop/lerf_fastgs.txt) · [Three FastGS scenes](https://github.com/leviome/SAGO/releases/tag/lerf-mask-fastgs-v1) · [Evaluation protocol and other settings](SAGO_desktop/README.md#lerf-mask-evaluation)
+
+### Run the evaluations
+
+Set up the [Desktop source environment](SAGO_desktop/README.md#linux--run-from-source). Place the [NVOS annotations](https://jason718.github.io/nvos/) under `~/Data/NVOS` and the [LERF-Mask scenes](https://huggingface.co/mqye/Gaussian-Grouping/tree/main/data/lerf_mask) under `~/Data/lerf-mask`. Run either command from `SAGO_desktop/`. Each script downloads and verifies the corresponding FastGS scenes if absent and replays the bundled prompts.
+
+```bash
+.venv/bin/python scripts/replay_nvos.py --download-scenes
+.venv/bin/python scripts/replay_lerf.py --download-scenes
+```
+
+</details>
 
 ## Applications
 
@@ -39,12 +90,6 @@ Then follow the complete environment instructions for your application:
 - **[SAGO Desktop for Linux](SAGO_desktop/README.md):** install the Linux Debian package from [Releases](https://github.com/leviome/SAGO/releases), or prepare a CUDA Python environment and run the native application from source.
 
 The Web and Linux Desktop backends require an NVIDIA GPU, compatible drivers, and a CUDA/PyTorch runtime. A matching CUDA toolkit and C++ compiler are needed to build the bundled extensions. Installing the Debian package does not install NVIDIA drivers or PyTorch.
-
-## NVOS on FastGS
-
-With **carefully selected camera poses and box prompts** (【精心挑选的相机位姿和提示框】), SAGO Desktop obtained **95.05% mIoU, 99.03% mAcc and 97.60% mean foreground recall** across eight NVOS objects in seven FastGS scenes. We used ground-truth scores to select the input views, boxes and SAM2 candidates. Report these as prompt tuning results separately from independent benchmark evaluations.
-
-[Replay the results](SAGO_desktop/README.md#replay-the-fastgs-results) · [Camera poses and boxes (TXT)](SAGO_desktop/desktop/nvos_fastgs.txt) · [Seven FastGS scenes](https://github.com/leviome/SAGO/releases/tag/nvos-fastgs-v1)
 
 ## Repository layout
 

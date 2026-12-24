@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
 """Replay the GT-selected FastGS prompts through SAGO Desktop without launching Qt."""
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import sys
-import tempfile
 import threading
-from urllib.request import urlopen
-from zipfile import ZipFile
 
 import numpy as np
 
@@ -16,29 +12,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from desktop import nvos
 from desktop.config import DEFAULT_CHECKPOINT
 from desktop.engine import DesktopEngine
+from scripts.scene_archive import install_scenes
 
 ARCHIVE_URL = 'https://github.com/leviome/SAGO/releases/download/nvos-fastgs-v1/FastGS-NVOS.zip'
 ARCHIVE_SHA256 = '9ff60804f432aac82793702bc9ddc648bf3ef2d744f0d6b2ac2b6e8551249f0a'
 
 
 def download_models(models):
-    """Install the verified archive once, leaving existing reconstructions alone."""
-    if models.exists():
-        return
-    models.parent.mkdir(parents=True, exist_ok=True)
-    print(f'Downloading {ARCHIVE_URL}', flush=True)
-    with tempfile.TemporaryDirectory(dir=models.parent) as staging:
-        archive = Path(staging) / 'FastGS-NVOS.zip'
-        digest = hashlib.sha256()
-        with urlopen(ARCHIVE_URL, timeout=120) as response, archive.open('wb') as out:
-            while chunk := response.read(1024 * 1024):
-                digest.update(chunk)
-                out.write(chunk)
-        if digest.hexdigest() != ARCHIVE_SHA256:
-            raise ValueError('FastGS archive checksum mismatch')
-        with ZipFile(archive) as z:
-            z.extractall(staging)
-        (Path(staging) / 'FastGS-NVOS/models').rename(models)
+    install_scenes(models, ARCHIVE_URL, ARCHIVE_SHA256, 'FastGS-NVOS/models')
 
 
 def read_prompts(path):

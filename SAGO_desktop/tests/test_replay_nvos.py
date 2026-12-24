@@ -40,7 +40,7 @@ class ReplayTests(unittest.TestCase):
     def test_download_rejects_wrong_bytes_and_leaves_existing_models_alone(self):
         with tempfile.TemporaryDirectory() as root:
             models = Path(root) / 'models'
-            with patch.object(replay, 'urlopen', return_value=io.BytesIO(b'incomplete')) as download:
+            with patch('scripts.scene_archive.urlopen', return_value=io.BytesIO(b'incomplete')) as download:
                 with self.assertRaisesRegex(ValueError, 'checksum'):
                     replay.download_models(models)
                 self.assertFalse(models.exists())

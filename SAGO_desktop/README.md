@@ -29,6 +29,8 @@ cd SAGO/SAGO_desktop
 
 Run source and build commands from `SAGO_desktop/`. Checkpoints and virtual environments are not included in Git. The SAM2 checkpoint downloads automatically on first use as described below. No SAGO Web checkout is required.
 
+[NVOS replay](#replay-the-fastgs-results) · [LERF-Mask results and replay](#lerf-mask-evaluation)
+
 ## NVOS evaluation
 
 1. Click **NVOS** on the toolbar and choose **Paths…** to change the dataset and scene directories. Defaults are `~/Data/NVOS` (containing `llff/masks`) and `~/gaussian-splatting/output/llff`. Each scene needs `cameras.json` and a 3DGS PLY. Both Horns targets use the `horns` scene.
@@ -73,6 +75,40 @@ For manual installation, extract [FastGS-NVOS.zip](https://github.com/leviome/SA
 The UTF-8 TXT file contains JSON. Each target includes the source camera name, corner coordinates in pixels from the upper left, zero-based SAM2 level, intrinsics and 4 × 4 camera-to-world matrices. Camera axes point right, down and forward. When `view` is present, it stores the complete free camera, including the up vector and vertical field of view in degrees. Selecting the source image alone will give different framing. The run used black background, 2 px padding, adversarial drone backgrounds and six tracking views.
 
 The reconstructions used FastGS revision `44e02a5c1d5e9ed64d2ecd4af1cbba14ac92150f` for 30,000 iterations. Original LLFF COLMAP calibration used all views. FastGS training excluded the evaluation photograph and sparse points tracked in it. Each model's `split.json` lists the train and test views. Scores were reproduced on Linux with an RTX 4090. Other renderers and hardware can change mask boundaries.
+
+## LERF-Mask evaluation
+
+The [LERF-Mask replay](scripts/replay_lerf.py) runs without Qt. Prepare the [Linux source environment](#linux--run-from-source) and extract the [original LERF-Mask dataset](https://huggingface.co/mqye/Gaussian-Grouping/tree/main/data/lerf_mask) so that the masks are at `~/Data/lerf-mask/<scene>/test_mask/<view>/<object>.png`. The three scene directories are `figurines`, `ramen` and `teatime`. Original test photos are optional for the comparison overlays.
+
+Run the default configuration from `SAGO_desktop/`. The script downloads the [three FastGS reconstructions](https://github.com/leviome/SAGO/releases/tag/lerf-mask-fastgs-v1) when the model directory is absent and verifies the SHA-256 checksum before extraction.
+
+```bash
+.venv/bin/python scripts/replay_lerf.py --dataset ~/Data/lerf-mask --download-scenes
+```
+
+For manual setup, extract [FastGS-LERF-Mask.zip](https://github.com/leviome/SAGO/releases/download/lerf-mask-fastgs-v1/FastGS-LERF-Mask.zip) into `<dataset>/sago/`. Pass `--models` to override the default `<dataset>/sago/fastgs/models` directory. To compare the [first manual boxes](desktop/lerf_first.txt) with [per-object expansion](desktop/lerf_variable.txt), run the two additional configurations with the same models.
+
+```bash
+.venv/bin/python scripts/replay_lerf.py --prompts desktop/lerf_first.txt
+.venv/bin/python scripts/replay_lerf.py --prompts desktop/lerf_variable.txt
+```
+
+The default [camera poses and boxes](desktop/lerf_fastgs.txt) use three pixels of mask expansion throughout. The first-prompt file records the initial manual boxes. The variable file also tunes expansion per object. Each UTF-8 file contains JSON with camera-to-world rotation and position, focal lengths, image size, pixel box corners, SAM2 candidate index and expansion. Roll, direction and focal length may differ from the source training camera. A single box and no clicks produce one 3D selection per object. Replay checks the model and camera file hashes, rejects test viewpoints as prompts, and renders that selection from every annotated test view before scoring it against the ground truth. The recorded scores only measure replay drift.
+
+**GT-guided prompt tuning.** We used the test annotations to select the views, boxes and SAM2 candidates. These results do not measure generalization to unseen annotations. [Table 3 of SAGO](https://arxiv.org/pdf/2607.01628#page=11) reports mIoU only. We compute mAcc as full-image binary pixel accuracy including background. All values are percentages.
+
+| Scene | Objects / masks | Paper mIoU | First mIoU | Tuned mIoU (3 px) | Tuned mAcc (3 px) | Variable expansion mIoU |
+|---|---:|---:|---:|---:|---:|---:|
+| Figurines | 7 / 28 | 93.9 | 86.46 | 93.22 | 99.92 | 93.23 |
+| Ramen | 6 / 18 | 90.6 | 79.39 | 90.75 | 99.59 | 91.00 |
+| Teatime | 10 / 15 | 88.6 | 83.96 | 89.88 | 99.70 | 89.98 |
+| Mean | 23 / 61 | 91.0 | 83.27 | 91.29 | 99.74 | 91.40 |
+
+The initial boxes yield 83.27% mIoU and 99.31% mAcc. Per-object expansion yields 91.40% mIoU and 99.74% mAcc.
+
+The evaluation uses the native image dimensions. The renderer composites the selected Gaussians in white and the others in black in full-scene depth order. Binary thresholds are above 0.5 for the render and above 128 for grayscale GT. We average annotated views per object, then objects per scene, then scenes equally. Teatime has ten annotations in view 0 and five in view 2. Missing labels never count as negative masks. Every run writes `scores.csv`, `objects.csv`, `views.csv`, prompt records, 3D selections and PNGs under `<dataset>/sago/results/`. Red pixels indicate extra foreground, blue pixels indicate omissions and green pixels indicate overlap. Use `--scene ramen` for a single scene and `--output` to select a new result directory.
+
+We trained FastGS revision `44e02a5c1d5e9ed64d2ecd4af1cbba14ac92150f` for 30,000 iterations with 299, 131 and 177 training photos respectively. The supplied COLMAP calibration used all views. FastGS excluded all test photos and sparse points observed in them. Test camera entries were appended for evaluation after training. The local replay uses SAM2 Hiera Large and Desktop's six fixed drone views with a 0.8 consistency cutoff. The paper describes adaptive view selection and a 0.95 cutoff. This comparison measures the Desktop implementation on these reconstructions.
 
 ## Debian package
 
