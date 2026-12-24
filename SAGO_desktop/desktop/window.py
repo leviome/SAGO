@@ -17,6 +17,7 @@ from desktop.canvas import Viewport, decode_image
 from backend.runtime import CPU
 from desktop.config import MACOS, ROOT, DATA, DEFAULT_CHECKPOINT, read_config, write_config
 from desktop.i18n import Translator
+from desktop.nvos_panel import NvosPanel
 
 
 class MainWindow(QMainWindow):
@@ -40,6 +41,7 @@ class MainWindow(QMainWindow):
         self.quality_timer=QTimer(self);self.quality_timer.setSingleShot(True);self.quality_timer.timeout.connect(self.refine_frame)
         self.wheel_timer=QTimer(self);self.wheel_timer.setSingleShot(True);self.wheel_timer.timeout.connect(self.apply_zoom)
         self.navigation_keys=set();self.pending_pan=[0.,0.];self.navigation_last=time.monotonic()
+        self.pending_orbit=[0.,0.]
         self.navigation_timer=QTimer(self);self.navigation_timer.timeout.connect(self.navigate);self.navigation_timer.start(40)
         self.elapsed_timer=QTimer(self);self.elapsed_timer.timeout.connect(self.elapsed);self.started=0
         self.setWindowTitle('SAGO Desktop');self.resize(1620,980)
@@ -97,6 +99,8 @@ class MainWindow(QMainWindow):
         toolbar.addSeparator()
         toolbar.addWidget(self.button('Open PLY…',self.open_file))
         toolbar.addWidget(self.button('Open scene folder…',self.open_folder))
+        self.nvos_button=QPushButton('NVOS');self.nvos_button.setCheckable(True)
+        toolbar.addWidget(self.nvos_button)
         toolbar.addWidget(self.button('Preferences…',self.preferences))
         self.language=QPushButton();self.language.clicked.connect(self.toggle_language);toolbar.addWidget(self.language)
         toolbar.addWidget(self.button('Help',self.help))
@@ -153,6 +157,7 @@ class MainWindow(QMainWindow):
         self.correct_discard=self.button('Discard selection',self.discard_correction)
         cl.addWidget(self.row(self.display,self.render_mode,self.correct_button,self.correct_confirm,self.correct_discard))
         self.canvas=Viewport();cl.addWidget(self.canvas,1)
+        self.canvas.orbit.connect(self.queue_orbit)
         self.canvas.pan.connect(self.queue_pan);self.canvas.gesture.connect(self.gesture);self.canvas.zoom.connect(self.zoom)
         self.canvas.resized.connect(lambda:self.resize_timer.start(300));self.canvas.dropped.connect(self.load_scene)
         self.hint=QLabel();cl.addWidget(self.hint)
@@ -169,6 +174,9 @@ class MainWindow(QMainWindow):
             policy=control.sizePolicy();policy.setRetainSizeWhenHidden(True);control.setSizePolicy(policy)
         cl.addWidget(self.busy_label);cl.addWidget(self.job_status)
         self.right,right=self.scroll_panel();self.splitter.addWidget(self.right)
+        self.nvos=NvosPanel(self);right.addWidget(self.nvos)
+        cl.insertWidget(1,self.nvos.score)
+        self.nvos_button.toggled.connect(self.nvos.setVisible)
         prompts=self.section(right,'Segmentation prompts')
         self.field(prompts,'Model',QLabel('SAM2'))
         self.prompt_check=self.check('Enter segmentation prompts (M)',self.toggle_prompts);prompts.addWidget(self.prompt_check)
@@ -311,7 +319,12 @@ class MainWindow(QMainWindow):
     def call(self,action,data=None,callback=None):
         if self.bridge.busy:return False
         data=dict(data or {})
-        interactive=data.pop('_interactive',False)
+        if action in ('load','capture','nvos_stop') or action=='view' and 'preset' in data:
+            self.wheel_timer.stop()
+            self.pending_orbit=[0.,0.]
+            self.pending_pan=[0.,0.]
+            self.navigation_keys.clear()
+        interactive=data.pop('_interactive',False) and not self.nvos.active
         if action in ('load','view','frame','capture','release','cancel_round') or action=='ground' and data.get('operation')=='start':
             data['aspect']=max(.25,min(4,self.canvas.width()/max(1,self.canvas.height())))
             data['render_size']=min(768,self.target_render_size()) if interactive else self.target_render_size()
@@ -335,6 +348,8 @@ class MainWindow(QMainWindow):
         if result.get('image') and 'aspect' in self.current_data:
             self._rendered_aspect=self.current_data['aspect']
             self._rendered_size=self.current_data.get('render_size')
+        if action=='view' and self.nvos.active:
+            self.preset.setCurrentIndex(self.current_data.get('preset',-1)+1)
         if 'count' in result:self.present(result)
         if result.get('timing'):self.show_timing(result['timing'])
         self.update_controls()
@@ -421,24 +436,40 @@ class MainWindow(QMainWindow):
         for control in self.background_rgb:control.setValue(color)
         self.refresh()
 
-    def navigation_allowed(self):
+    def navigation_allowed(self, pointer=False):
+        if not self.state.get('count') or QApplication.activeModalWidget() or (
+                self.capture or self.ground or self.correction or self.close_pending):
+            return False
+        # A drag delivered to the viewport owns the pointer even when the
+        # model-loading dialog has just returned keyboard focus elsewhere.
+        if pointer:
+            return True
         active=QApplication.focusWidget()
-        return bool(self.state.get('count') and self.isActiveWindow() and not QApplication.activeModalWidget()
+        return bool(self.isActiveWindow()
             and not (QApplication.keyboardModifiers() & (Qt.ControlModifier|Qt.AltModifier|Qt.MetaModifier))
-            and not (self.capture or self.ground or self.correction or self.close_pending)
             and not isinstance(active,(QLineEdit,QSpinBox,QDoubleSpinBox,QComboBox)))
 
     def queue_pan(self,delta):
-        if not self.navigation_allowed():return
+        if not self.navigation_allowed(pointer=True):return
         self.pending_pan=[a+b for a,b in zip(self.pending_pan,delta)]
+
+    def queue_orbit(self,delta):
+        if not self.navigation_allowed(pointer=True):return
+        self.pending_orbit=[a+b for a,b in zip(self.pending_orbit,delta)]
 
     def navigate(self):
         now=time.monotonic()
-        if not self.navigation_allowed() or self.bridge.busy and self.bridge.action!='view':
+        if not self.navigation_allowed(pointer=any(self.pending_pan) or any(self.pending_orbit)) or self.bridge.busy and self.bridge.action!='view':
+            self.pending_orbit=[0.,0.]
             self.navigation_keys.clear();self.pending_pan=[0.,0.];self.navigation_last=now;return
         if self.bridge.busy:return
         data=None
-        if any(self.pending_pan):
+        if any(self.pending_orbit):
+            dx,dy=self.pending_orbit
+            self.pending_orbit=[0.,0.]
+            v=self.state['camera']
+            data=dict(yaw=v['yaw']+180*dx,pitch=max(-85,min(85,v['pitch']+120*dy)))
+        elif any(self.pending_pan):
             pan=[max(-1.,min(1.,x)) for x in self.pending_pan]
             self.pending_pan=[a-b for a,b in zip(self.pending_pan,pan)]
             data={'pan':pan}
@@ -460,6 +491,7 @@ class MainWindow(QMainWindow):
 
     def changeEvent(self,event):
         if event.type()==QEvent.ActivationChange and not self.isActiveWindow() and hasattr(self,'navigation_keys'):
+            self.pending_orbit=[0.,0.]
             self.navigation_keys.clear();self.pending_pan=[0.,0.]
         super().changeEvent(event)
 
@@ -472,12 +504,18 @@ class MainWindow(QMainWindow):
 
     def update_controls(self):
         if self._building:return
+        self.nvos.update_controls()
         busy=self.bridge.busy;scene=bool(self.state.get('count'))
         editing=bool(self.capture or self.ground or self.correction)
         blocking=busy and self.bridge.action not in ('frame','view','release')
         self.left.setEnabled(not blocking);self.right.setEnabled(not blocking or self.bridge.action=='preview')
         self.canvas.blocked=busy and not (self.capture and self.bridge.action=='preview')
+        if self.nvos.active and not editing and self.bridge.action=='view':
+            self.canvas.blocked=False
+        self.size.setEnabled(not self.nvos.active)
         self.canvas.mode='correction' if self.correction else 'ground' if self.ground else 'prompt' if self.capture else 'camera'
+        self.preset.setEnabled(scene and not busy and not self.ground and not self.correction
+                               and (not self.capture or bool(self.nvos.active)))
         self.canvas.foreground=self.fg;self.canvas.background=self.bg;self.canvas.box=self.box;self.canvas.ground=self.ground
         self.adversarial_background.setEnabled(scene and not busy and not self.ground and not self.correction)
         for widget in (*self.background_rgb,self.background_picker,self.background_flip):widget.setEnabled(scene and not busy and not editing)
@@ -508,6 +546,13 @@ class MainWindow(QMainWindow):
         self.progress_bar.setVisible(busy)
         self.gallery_button.setEnabled(bool(self.drone_views) and not busy)
         self.hint.setText(self.text('Left: foreground · Right: background · Drag: box')+' · '+self.text('Cancel current round (C)') if self.capture else self.text('Drag to rotate · Right/Shift drag to pan · WASD to move · Scroll to zoom'))
+        if self.nvos.active and not (self.ground or self.correction):
+            hint = 'Drag to rotate · Right drag to pan · Scroll to zoom · M to draw a box'
+            if self.capture:
+                hint = 'Draw prompts · M to adjust view · P to segment'
+            elif self.mode == 'foreground':
+                hint = 'Adjust view for a new attempt · M to refine selection'
+            self.hint.setText(self.text(hint))
 
     def open_file(self):
         if self.bridge.busy:return
@@ -521,13 +566,13 @@ class MainWindow(QMainWindow):
         self.recent.clear();self.recent.addItem('—',None)
         for path in self.settings.get('recent',[]):self.recent.addItem(path,path)
 
-    def load_scene(self,path):
+    def load_scene(self,path,nvos=None):
         if self.bridge.busy or not path:return
         if self.state.get('ids_dirty'):
             answer=QMessageBox.question(self,self.text('Unsaved segmentation'),self.text('Save segmentation before closing?'),QMessageBox.Save|QMessageBox.Discard|QMessageBox.Cancel)
             if answer==QMessageBox.Cancel:return
             if answer==QMessageBox.Save:
-                self.object_action('save_ids',after=lambda:self.load_scene(path));return
+                self.object_action('save_ids',after=lambda:self.load_scene(path,nvos));return
         self.release();self.ground=None;self.correction=False;self.path.setText(str(path));self.foreground_ids.clear();self.known_objects.clear();self.drone_views=[]
         def loaded(result):
             self.mode='all';self.display.setCurrentIndex(0)
@@ -537,7 +582,10 @@ class MainWindow(QMainWindow):
             self.settings['recent']=recent[:12];write_config(self.settings);self.refresh_recent()
             # The incoming frame owns the new scene's display options.
             self.message(self.text('Ready'))
-        self.call('load',{'path':str(path)},loaded)
+            self.nvos.loaded(result.get('nvos_preset'))
+        data={'path':str(path)}
+        if nvos:data['nvos']=nvos
+        self.call('load',data,loaded)
 
     def refresh_objects(self):
         objects=self.state.get('objects',[])
@@ -618,7 +666,7 @@ class MainWindow(QMainWindow):
     def change_display(self):self.mode=self.display.currentData();self.refresh()
     def change_render(self):self.refresh()
     def resize_frame(self):
-        if not self.state or self.capture or self.ground or self.correction:return
+        if not self.state or self.nvos.active or self.capture or self.ground or self.correction:return
         if self.bridge.busy:self.resize_timer.start(150);return
         aspect=max(.25,min(4,self.canvas.width()/max(1,self.canvas.height())))
         if self._rendered_aspect is None or abs(aspect-self._rendered_aspect)>.002 or self.target_render_size()!=self._rendered_size:self.refresh()
@@ -634,6 +682,10 @@ class MainWindow(QMainWindow):
         if self._rendered_size!=self.target_render_size():self.refresh()
     def camera_preset(self,index):
         preset=self.preset.itemData(index)
+        if self.nvos.active and preset is not None and not (self.bridge.busy or self.ground or self.correction):
+            self.release()
+            self.mode='all';self.display.setCurrentIndex(0)
+            self.canvas.setFocus()
         if preset is not None and not self.bridge.busy and not (self.capture or self.ground or self.correction):self.call('view',{'preset':preset,'mode':self.mode})
     def update_camera(self):
         if self.capture or self.ground or self.correction:self.message(self.text('Exit prompts or calibration first.'),True);return
@@ -646,6 +698,7 @@ class MainWindow(QMainWindow):
         self.capture=capture;self.set_prompt_checked(bool(capture));self.update_controls()
     def release(self):
         self.quality_timer.stop();self.preview_timer.stop();self.revision+=1;self.capture=None;self.fg=[];self.bg=[];self.box=[];self.masks=[]
+        self.nvos.pending_level=None
         self.level=0;self.candidates.clear();self.set_prompt_checked(False)
         self.canvas.image=self.canvas.base;self.update_controls();self.canvas.update()
     def cancel_round(self):
@@ -664,7 +717,7 @@ class MainWindow(QMainWindow):
             self.message(self.text('Round cancelled. Prompts cleared; saved IDs kept.'))
             if self.close_pending:QTimer.singleShot(0,self.close)
         self.call('cancel_round',{'mode':'all'},done)
-    def toggle_prompts(self):
+    def toggle_prompts(self,preset=None,full_scene=False):
         if self.bridge.busy:
             if self.bridge.action=='preview' and not self.prompt_check.isChecked():
                 self.release();self.release_pending=True
@@ -674,14 +727,23 @@ class MainWindow(QMainWindow):
             self.set_capture(result['capture']);self.mode=result.get('capture_mode','all')
             self.display.setCurrentIndex(self.display.findData(self.mode));self.render_mode.setCurrentIndex(0)
             self.clear_prompts()
-            if self.loaded_model!='sam2':self.load_model()
-        self.release();self.call('capture',{},captured)
+            if preset:
+                self.box=[list(p) for p in preset['box']]
+                self.schedule_preview(0)
+                self.nvos.pending_level=preset['level']
+            elif self.loaded_model!='sam2':self.load_model()
+        data={}
+        if self.nvos.active:
+            data['full_scene']=full_scene or self.mode=='all'
+            self.canvas.setFocus()
+        self.release();self.call('capture',data,captured)
     def set_tool(self,tool):
         self.canvas.tool=tool;self.point_tool.setChecked(tool=='point');self.box_tool.setChecked(tool=='box')
     def clear_prompts(self):
         self.fg=[];self.bg=[];self.box=[];self.schedule_preview(0)
     def schedule_preview(self,delay=160):
         if self._building or not self.capture:return
+        self.nvos.pending_level=None
         self.revision+=1;self.masks=[];self.candidates.clear();self.canvas.image=self.canvas.base
         self.preview_timer.start(delay);self.update_controls();self.canvas.update()
     def preview(self):
@@ -701,7 +763,10 @@ class MainWindow(QMainWindow):
                 title=self.tr.backend_text(labels[i]) if i<len(labels) else f'{i+1}'
                 if i<len(scores) and scores[i] is not None:title+=f' · {scores[i]*100:.0f}%'
                 self.candidates.addItem(title,i)
-            if self.masks:self.choose_candidate(0)
+            if self.masks:
+                level=min(self.nvos.pending_level or 0,len(self.masks)-1)
+                self.nvos.pending_level=None
+                self.candidates.setCurrentIndex(level);self.choose_candidate(level)
             else:self.message(self.text('No matching mask. Adjust the prompts.'),True)
             self.preview_info.setText(f'{len(self.masks)} '+('候选' if self.tr.language=='zh' else 'candidates'));self.update_controls()
         self.call('preview',data,candidates)
@@ -753,6 +818,7 @@ class MainWindow(QMainWindow):
             self.release();self.mode='foreground';self.display.setCurrentIndex(1)
             if result.get('route'):self.drone_views=result['route']
             self.present(result)
+            self.nvos.scored(result)
         self.call('apply',data,done)
     def show_timing(self,timing):
         self.timing.setText('\n'.join(f'{key}: {value:.3f} s' for key,value in timing.items() if isinstance(value,(float,int))))
@@ -803,9 +869,10 @@ class MainWindow(QMainWindow):
         self.call('view',data)
     def zoom(self,delta):
         if self.state.get('camera') and not self.bridge.busy:
-            radius=self.state['camera']['radius']*math.exp(-delta*.001)
-            self.zoom_radius=max(.001,min(1e7,radius));self.state['camera']['radius']=self.zoom_radius;self.wheel_timer.start(100)
+            current=self.zoom_radius if self.wheel_timer.isActive() else self.state['camera']['radius']
+            self.zoom_radius=max(.001,min(1e7,current*math.exp(-delta*.001)));self.wheel_timer.start(100)
     def apply_zoom(self):
+        if self.capture or self.ground or self.correction:return
         if self.bridge.busy:self.wheel_timer.start(100);return
         self.call('view',{'radius':self.zoom_radius,'mode':self.mode,'_interactive':True})
 

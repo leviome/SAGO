@@ -4,6 +4,20 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 
 ZH = {
+ 'NVOS evaluation':'NVOS 评测','Paths…':'路径…','Open target':'打开目标','Next target':'下一个目标',
+ 'Start with preset box':'使用预设框开始分割','End NVOS session':'结束评测','Records':'评测记录',
+ 'NVOS dataset folder':'NVOS 数据集目录','LLFF scene folders':'LLFF 高斯场景根目录',
+ 'Evaluation failed':'评测失败','Awaiting segmentation':'等待三维分割','Session':'已评测',
+ 'NVOS saved':'已保存 NVOS 记录',
+ 'GT differences · Enlarge':'GT 差异 · 点击放大','GT differences':'GT 差异叠加',
+ 'Mask comparison':'掩码对比','Prediction':'预测掩码','GT mask':'GT 掩码',
+ 'Extra':'误分','Missed':'漏分','Overlap':'重合','Evaluation view':'评测视角',
+ 'Adjust view':'调整视角','Box here':'当前视角框选',
+ 'Reference view + preset box':'回到参考视角并使用预设框',
+ 'GT-tuned view + box':'优化视角与框（GT 筛选）','Recall':'召回率',
+ 'Drag to rotate · Right drag to pan · Scroll to zoom · M to draw a box':'拖动旋转 · 右键拖动平移 · 滚轮缩放 · M 框选',
+ 'Draw prompts · M to adjust view · P to segment':'绘制提示 · M 调整视角 · P 三维分割',
+ 'Adjust view for a new attempt · M to refine selection':'点击「调整视角」重新尝试 · M 细化当前选区',
  'Export assets':'导出资产',
  'Export colored point cloud GLB':'导出彩色点云 GLB',
  'Choose the objects to export.':'选择要导出的物体。',

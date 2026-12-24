@@ -443,6 +443,7 @@ class Engine:
         center = xyz.median(dim=0).values
         radius = float(self.torch.quantile(self.torch.linalg.norm(xyz-center, dim=1), .9)) * 2.5
         self.model, self.scene_name = model, path.name
+        self.scene_path = path
         self.selection, self.objects = None, []
         self.semantic_highlight = self._semantic_box = None
         self.instance_ids = np.zeros(len(xyz), dtype=np.int32)
@@ -1111,7 +1112,7 @@ class Engine:
         if action == 'frame': return self.frame(data.get('mode', 'all'))
         if action == 'capture':
             self.semantic_highlight = self._semantic_box = None
-            return self.freeze(foreground=True)
+            return self.freeze(foreground=not data.get('full_scene', False))
         if action == 'preview': return self.preview(data)
         if action == 'apply': return self.apply(data, progress, cancel)
         if action == 'objects': return self.objects_action(data)

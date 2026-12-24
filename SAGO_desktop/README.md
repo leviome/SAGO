@@ -29,6 +29,19 @@ cd SAGO/SAGO_desktop
 
 Run source and build commands from `SAGO_desktop/`. Checkpoints and virtual environments are not included in Git. The SAM2 checkpoint downloads automatically on first use as described below. No SAGO Web checkout is required.
 
+## NVOS evaluation
+
+1. Click **NVOS** on the toolbar and choose **Paths…** to change the dataset and scene directories. Defaults are `~/Data/NVOS` (containing `llff/masks`) and `~/gaussian-splatting/output/llff`. Each scene needs `cameras.json` and a 3DGS PLY. Both Horns targets use the `horns` scene.
+2. Choose a target and click **Open target** to start at the reference view. Drag to orbit, right/Shift-drag to pan, scroll to zoom or use WASD to move. **Original camera** switches to a saved pose. NVOS keeps the view at 1008 × 756. Press **M** or **Box here** to freeze the chosen view and draw a box. **Adjust view** clears view-specific prompts and restores full-scene navigation. **Reference view + preset box** returns to the original pose and previews its SAM2 candidate. Enable **Start with preset box** to do this automatically on open.
+3. Run **3D segmentation**. Scoring always uses the target's fixed NVOS evaluation camera. **Adjust view** followed by **Box here** starts a fresh attempt on the full scene. Pressing **M** while viewing the current foreground refines that selection. Each attempt is saved. Only the latest score for each object contributes to the session mIoU and mAcc. Use **Next target** to continue and **End NVOS session** to stop scoring.
+4. **Records** opens `<output>/NVOS/<session>`. Each attempt has its own folder. `record.json` contains the actual input, reference and evaluation camera poses, intrinsics, prompt previews, selected SAM2 level, operation, drone views, timing and scores. Coordinates are in pixels from the top left. Camera axes point right, down and forward. `selection.npz` contains the Boolean array `selected` in the recorded model's Gaussian order. The PNGs show the input, prompt overlay, initial mask, prediction and errors (green overlap, red extra, blue missing). `scores.csv` tracks attempts and running means.
+
+**GT-tuned view + box** appears when the scene root contains a compatible `nvos_prompts.json` for this target and Gaussian fingerprint. It restores a named camera or free view and previews a single box with its selected SAM2 level. Use padding 2 and adversarial background for the FastGS presets. Scores used to choose prompts are tuning results and should be reported separately from independent evaluations.
+
+After scoring, the NVOS panel shows **GT differences** and foreground recall for the latest attempt at the fixed evaluation camera. Red marks extra foreground, blue marks missed foreground and green marks overlap. Counts are in pixels. Click the preview to enlarge it and switch between the overlay, mask comparison, prediction and GT mask. The comparison window leaves the 3D camera free to move. Each attempt saves `comparison.png` and the scored `gt.png` alongside `errors.png`. The overlay uses a neutral background when the evaluation photo is unavailable.
+
+Evaluation composites the selected Gaussians as white and all others as black in full-scene depth order at the separate NVOS target camera. It thresholds at 0.5 and compares against the grayscale mask resized by area to 1008 × 756 and thresholded above 127. Use reconstructions that exclude the evaluation photos and match NVOS undistortion for benchmark comparisons. The app cannot verify this training split.
+
 ## Debian package
 
 Desktop **v1.6.0** can export the selected foreground as a colored GLB point cloud. In **Export assets**, choose any combination of Gaussian PLY, colored PLY, colored GLB and mesh OBJ for each batch. Only OBJ export requires the separate mesh reconstruction runtime.

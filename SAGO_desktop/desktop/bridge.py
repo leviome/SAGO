@@ -1,4 +1,5 @@
 """Serialized direct engine calls. No network server, browser, or web view."""
+from queue import SimpleQueue
 import threading
 import traceback
 from PySide6.QtCore import QObject, QThread, Signal, Slot
@@ -10,12 +11,25 @@ class EngineWorker(QObject):
     failed = Signal(str)
     stopped = Signal()
 
-    def __init__(self, factory):
+    def __init__(self, factory, requests):
         super().__init__()
         self.factory = factory
+        self.requests = requests
         self.engine = None
 
-    @Slot(str, object, object)
+    @Slot()
+    def serve(self):
+        # Keep one Python thread state for all native PyTorch calls. Re-entering
+        # Python from separate Qt callbacks can detach that state between jobs.
+        while True:
+            request = self.requests.get()
+            if request is None:
+                break
+            self.execute(*request)
+        self.engine = None
+        self.stopped.emit()
+
+
     def execute(self, action, data, cancel):
         try:
             if self.engine is None:
@@ -27,16 +41,8 @@ class EngineWorker(QObject):
             if not isinstance(error, ValueError):traceback.print_exc()
             self.failed.emit(str(error))
 
-    @Slot()
-    def shutdown(self):
-        if self.engine is not None:
-            self.engine = None
-        self.stopped.emit()
-
 
 class EngineBridge(QObject):
-    request = Signal(str, object, object)
-    shutdownRequested = Signal()
     progress = Signal(int, str, object)
     completed = Signal(str, object)
     error = Signal(str, str)
@@ -45,15 +51,18 @@ class EngineBridge(QObject):
     def __init__(self, factory, parent=None):
         super().__init__(parent)
         self.thread = QThread(self)
-        self.worker = EngineWorker(factory)
+        self.requests = SimpleQueue()
+        self.worker = EngineWorker(factory, self.requests)
         self.worker.moveToThread(self.thread)
-        self.request.connect(self.worker.execute)
-        self.shutdownRequested.connect(self.worker.shutdown)
+        self.thread.started.connect(self.worker.serve)
         self.worker.progress.connect(self.progress)
         self.worker.done.connect(self._done)
         self.worker.failed.connect(self._failed)
-        self.worker.stopped.connect(self.thread.quit)
-        self.thread.finished.connect(self.worker.deleteLater)
+        # Finish deleting the worker in its own event loop before reporting
+        # thread completion. Otherwise the window can release the last Python
+        # reference while Qt is still processing deferred deletes at shutdown.
+        self.worker.stopped.connect(self.worker.deleteLater)
+        self.worker.destroyed.connect(self.thread.quit)
         self.busy = False
         self.action = ''
         self.cancel_event = threading.Event()
@@ -65,7 +74,7 @@ class EngineBridge(QObject):
         self.busy = True
         self.action = action
         self.cancel_event = threading.Event()
-        self.request.emit(action, data, self.cancel_event)
+        self.requests.put((action, data, self.cancel_event))
         return True
 
     def cancel(self):
@@ -89,5 +98,5 @@ class EngineBridge(QObject):
         if self.busy:
             self.cancel()
             return False
-        self.shutdownRequested.emit()
+        self.requests.put(None)
         return True

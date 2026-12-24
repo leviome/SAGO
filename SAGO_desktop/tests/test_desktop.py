@@ -110,6 +110,137 @@ class NativeTest(unittest.TestCase):
         self.window.close();spin_until(lambda:not self.window.bridge.thread.isRunning())
         self.window.deleteLater();APP.processEvents()
         self.settings_patch.stop();self.write_patch.stop();self.temp.cleanup()
+    def open_nvos(self, preset=False):
+        w = self.window
+        original = self.engine.execute
+        def execute(action, data, progress, cancel):
+            result = original(action, data, progress, cancel)
+            if action == 'load' and data.get('nvos'):
+                result['nvos_preset'] = dict(target=data['nvos']['target'], camera_index=0,
+                    box=[[12, 22], [180, 180]], level=1, has_scores=False)
+            if action == 'apply':
+                result['nvos_result'] = dict(target='fern', iou=80, accuracy=90, miou=80, macc=90,
+                    completed=1, total=8, folder=self.temp.name, session=self.temp.name)
+            return result
+        self.engine.execute = execute
+        spin_until(lambda:not w.bridge.busy)
+        w.nvos_button.click()
+        self.assertFalse(w.nvos.use_box.isChecked())
+        w.nvos.use_box.setChecked(preset)
+        w.nvos.open.click()
+        spin_until(lambda:bool(w.nvos.active) and not w.bridge.busy)
+
+    def test_nvos_tuned_box_previews_separately_from_reference(self):
+        self.open_nvos()
+        w = self.window
+        self.assertTrue(w.nvos.tuned.isHidden())
+        view = dict(yaw=5, pitch=4, radius=10, fov=50, up=[0,1,0], target=[1,2,3])
+        w.nvos.preset['tuned'] = dict(view=view, box=[[5, 18], [156, 190]], level=0)
+        w.update_controls()
+        self.assertTrue(w.nvos.tuned.isVisible())
+        w.nvos.tuned.click()
+        spin_until(lambda:bool(w.masks) and not w.bridge.busy)
+        self.assertEqual((w.preset.currentIndex(), w.level, w.box), (0, 0, [[5,18],[156,190]]))
+        self.assertEqual(next(d for a,d in reversed(self.engine.calls) if a=='view')['target'], view['target'])
+        w.nvos.reference.click()
+        spin_until(lambda:bool(w.masks) and not w.bridge.busy)
+        self.assertEqual((w.preset.currentIndex(), w.level, w.box), (1, 1, [[12,22],[180,180]]))
+
+    def test_nvos_box_first_and_explicit_stop(self):
+        w = self.window
+        self.open_nvos(preset=True)
+        spin_until(lambda:bool(w.capture and w.masks) and not w.bridge.busy)
+        self.assertEqual(w.nvos.active, 'fern')
+        self.assertEqual(w.canvas.tool, 'box')
+        self.assertEqual((w.fg, w.bg, w.box, w.level), ([], [], [[12,22],[180,180]], 1))
+        self.assertEqual(w.candidates.currentIndex(), 1)
+        w.set_tool('point')
+        w.gesture([55, 48],[55, 48],0,False)
+        spin_until(lambda:bool(w.masks) and not w.bridge.busy)
+        self.assertEqual(w.level, 0)
+        self.assertEqual(w.box, [[12,22],[180,180]])
+        w.segment_button.click()
+        spin_until(lambda:bool(w.nvos.last) and not w.bridge.busy)
+        self.assertIn('mIoU 80.00%', w.nvos.score.text())
+        self.assertIn('mAcc 90.00%', w.nvos.score.text())
+        w.nvos.stop.click()
+        spin_until(lambda:not w.bridge.busy and not w.nvos.active)
+        self.assertTrue(w.nvos.score.isHidden())
+        self.assertEqual(w.canvas.tool, 'point')
+        self.assertFalse(w.canvas.live_orbit)
+
+    def test_nvos_comparison_follows_latest_score_and_clears_on_target_change(self):
+        self.open_nvos()
+        w = self.window
+        panel = w.nvos
+        self.assertTrue(panel.compare.isHidden())
+        for attempt in (1, 2):
+            folder = Path(self.temp.name)/str(attempt)
+            folder.mkdir()
+            for i, name in enumerate(('comparison.png','errors.png','prediction.png','gt.png')):
+                image = QImage(40,30,QImage.Format_RGB32)
+                image.fill(QColor(40*attempt,10*i,0))
+                self.assertTrue(image.save(str(folder/name)))
+            panel.scored(dict(nvos_result=dict(target='fern', attempt=attempt, iou=80, accuracy=90,
+                miou=80, macc=90, completed=1, total=8, folder=str(folder), session=self.temp.name,
+                metrics=dict(false_positive=15, false_negative=22, intersection=148))))
+            self.assertTrue(panel.compare.isVisible())
+            self.assertIn('Missed',panel.legend.text())
+            self.assertIn('15',panel.legend.text())
+            if attempt==1:panel.compare.click()
+            self.assertTrue(panel.dialog.isVisible())
+            self.assertFalse(panel.dialog.isModal())
+            for i in range(4):
+                panel.dialog.mode.setCurrentIndex(i)
+                self.assertEqual(panel.dialog.image.toImage().pixelColor(0,0),QColor(40*attempt,10*i,0))
+            self.assertEqual(w.canvas.mode,'camera')
+        panel.next.click()
+        spin_until(lambda:panel.active=='flower' and not w.bridge.busy)
+        self.assertTrue(panel.compare.isHidden())
+        self.assertTrue(panel.dialog.isHidden())
+        self.assertIsNone(panel.dialog.folder)
+
+    def test_nvos_orbit_prompt_switch_and_retry(self):
+        from PySide6.QtCore import QPoint
+        w = self.window
+        self.open_nvos()
+        self.assertEqual(w.canvas.mode, 'camera')
+        self.assertFalse(w.capture or w.box or w.masks)
+        center = w.canvas.image_rect().center().toPoint()
+        QTest.mousePress(w.canvas, Qt.LeftButton, pos=center)
+        QTest.mouseMove(w.canvas, center+QPoint(30,15))
+        spin_until(lambda:w.state['camera']['yaw'] != 0 and not w.bridge.busy)
+        self.assertIsNotNone(w.canvas.start)
+        QTest.mouseRelease(w.canvas, Qt.LeftButton, pos=center+QPoint(30,15))
+        self.assertEqual(w.preset.currentIndex(), 0)
+        self.assertFalse(w.box)
+        QTest.keyClick(w.canvas, Qt.Key_M)
+        spin_until(lambda:bool(w.capture and w.loaded_model) and not w.bridge.busy)
+        self.assertFalse(w.box)
+        w.gesture([30,15],[100,120],0,False)
+        spin_until(lambda:bool(w.masks) and not w.bridge.busy)
+        w.nvos.browse.click()
+        spin_until(lambda:not w.bridge.busy)
+        self.assertEqual(w.canvas.mode,'camera')
+        self.assertFalse(w.box or w.capture or w.masks)
+        w.nvos.reference.click()
+        spin_until(lambda:bool(w.masks) and not w.bridge.busy)
+        self.assertEqual((w.preset.currentIndex(),w.level,w.box),(1,1,[[12,22],[180,180]]))
+        w.segment_button.click()
+        spin_until(lambda:bool(w.nvos.last) and not w.bridge.busy)
+        self.assertEqual(w.mode,'foreground')
+        w.nvos.browse.click()
+        spin_until(lambda:not w.bridge.busy)
+        self.assertEqual(w.mode,'all')
+        w.nvos.prompt.click()
+        spin_until(lambda:bool(w.capture) and not w.bridge.busy)
+        self.assertTrue(next(d for a,d in reversed(self.engine.calls) if a=='capture')['full_scene'])
+        self.assertFalse(w.box or w.masks)
+        w.camera_preset(1)
+        spin_until(lambda:not w.bridge.busy)
+        self.assertIsNone(w.capture)
+        self.assertEqual(w.nvos.last['target'],'fern')
+
     def test_glb_button_exports_current_selection(self):
         w = self.window
         spin_until(lambda: not w.bridge.busy)
@@ -611,6 +742,28 @@ class GeometryTest(unittest.TestCase):
 
 
 class WorkerTest(unittest.TestCase):
+    def test_worker_keeps_thread_local_state_between_native_calls(self):
+        import threading
+        state = threading.local()
+
+        class Engine:
+            def execute(self, action, data, progress, cancel):
+                state.count = getattr(state, 'count', 0) + 1
+                return state.count
+
+        bridge = EngineBridge(Engine)
+        calls = []
+        bridge.completed.connect(lambda action, count: calls.append(count))
+        try:
+            for _ in range(3):
+                self.assertTrue(bridge.submit('frame', {}))
+                spin_until(lambda: not bridge.busy)
+            self.assertEqual(calls, [1, 2, 3])
+        finally:
+            bridge.close()
+            spin_until(lambda: not bridge.thread.isRunning())
+
+
     def test_serialization_progress_cancellation_and_shutdown(self):
         class Engine:
             def execute(self,action,data,progress,cancel):
