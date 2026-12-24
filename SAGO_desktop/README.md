@@ -36,11 +36,43 @@ Run source and build commands from `SAGO_desktop/`. Checkpoints and virtual envi
 3. Run **3D segmentation**. Scoring always uses the target's fixed NVOS evaluation camera. **Adjust view** followed by **Box here** starts a fresh attempt on the full scene. Pressing **M** while viewing the current foreground refines that selection. Each attempt is saved. Only the latest score for each object contributes to the session mIoU and mAcc. Use **Next target** to continue and **End NVOS session** to stop scoring.
 4. **Records** opens `<output>/NVOS/<session>`. Each attempt has its own folder. `record.json` contains the actual input, reference and evaluation camera poses, intrinsics, prompt previews, selected SAM2 level, operation, drone views, timing and scores. Coordinates are in pixels from the top left. Camera axes point right, down and forward. `selection.npz` contains the Boolean array `selected` in the recorded model's Gaussian order. The PNGs show the input, prompt overlay, initial mask, prediction and errors (green overlap, red extra, blue missing). `scores.csv` tracks attempts and running means.
 
-**GT-tuned view + box** appears when the scene root contains a compatible `nvos_prompts.json` for this target and Gaussian fingerprint. It restores a named camera or free view and previews a single box with its selected SAM2 level. Use padding 2 and adversarial background for the FastGS presets. Scores used to choose prompts are tuning results and should be reported separately from independent evaluations.
+**GT-tuned view + box** appears for matching FastGS models. A local `nvos_prompts.json` in the scene root overrides the bundled TXT file. It restores a named camera or free view and previews a single box with its selected SAM2 level. Use padding 2 and adversarial background for the FastGS presets. Scores used to choose prompts are tuning results and should be reported separately from independent evaluations.
 
 After scoring, the NVOS panel shows **GT differences** and foreground recall for the latest attempt at the fixed evaluation camera. Red marks extra foreground, blue marks missed foreground and green marks overlap. Counts are in pixels. Click the preview to enlarge it and switch between the overlay, mask comparison, prediction and GT mask. The comparison window leaves the 3D camera free to move. Each attempt saves `comparison.png` and the scored `gt.png` alongside `errors.png`. The overlay uses a neutral background when the evaluation photo is unavailable.
 
 Evaluation composites the selected Gaussians as white and all others as black in full-scene depth order at the separate NVOS target camera. It thresholds at 0.5 and compares against the grayscale mask resized by area to 1008 × 756 and thresholded above 127. Use reconstructions that exclude the evaluation photos and match NVOS undistortion for benchmark comparisons. The app cannot verify this training split.
+
+### Replay the FastGS results
+
+**【精心挑选的相机位姿和提示框】** 在七个 FastGS 场景的八个 NVOS 目标上，每个目标只用一个框，得到 **95.05% mIoU、99.03% mAcc、97.60% 平均前景召回率**。我们根据 GT 评分挑选了输入视角、提示框和 SAM2 候选层。这是提示调优结果，不能作为独立测试成绩与论文直接比较。
+
+We carefully selected the camera poses, boxes and SAM2 candidates using NVOS ground-truth scores. We kept the evaluation cameras fixed and supplied SAM2 with one box and no clicks. These are **GT-guided tuning results**. The GT masks are used for scoring only during replay. The means give each of the eight objects equal weight.
+
+1. Set up the [Desktop source environment](#linux--run-from-source). Extract the annotations from the [NVOS project](https://jason718.github.io/nvos/) to a directory containing `llff/masks/<target>/*_mask.png` or `masks/<target>/*_mask.png`. The original images are optional for the error overlay.
+2. Run the following in `SAGO_desktop/`. Replace `~/Data/NVOS` with that directory. The script reads [nvos_fastgs.txt](desktop/nvos_fastgs.txt) directly, downloads and verifies the [seven FastGS scenes](https://github.com/leviome/SAGO/releases/tag/nvos-fastgs-v1) if absent, and uses Desktop's SAM2 Hiera Large checkpoint cache. It runs without opening Qt.
+
+```bash
+.venv/bin/python scripts/replay_nvos.py --prompts desktop/nvos_fastgs.txt \
+  --dataset ~/Data/NVOS --download-scenes
+```
+
+For manual installation, extract [FastGS-NVOS.zip](https://github.com/leviome/SAGO/releases/download/nvos-fastgs-v1/FastGS-NVOS.zip) and replace `--download-scenes` with `--models /path/to/FastGS-NVOS/models`. The default is `<dataset>/fastgs/models`. The script leaves existing models in place. Add `--target trex` for a single target or `--checkpoint /path/to/sam2_hiera_large.pt` for an existing checkpoint. Each run writes measured scores, camera records, masks and 3D selections to `outputs/nvos-replay/NVOS/<session>/`. The script checks the model fingerprint and both camera poses before segmentation. It computes scores from the rendered masks and reports the IoU difference from the saved run.
+
+| Object | Box at 1008 × 756 | SAM2 level | IoU | Accuracy | Recall |
+|---|---|---:|---:|---:|---:|
+| Fern | (82, 19) → (927, 715) | 0 | 86.38% | 95.68% | 94.85% |
+| Flower | (409, 172) → (951, 690) | 0 | 97.63% | 99.46% | 98.78% |
+| Fortress | (524, 142) → (865, 638) | 3 | 98.47% | 99.71% | 98.57% |
+| Horns Center | (266, 17) → (730, 687) | 0 | 98.13% | 99.68% | 99.13% |
+| Horns Left | (332, 163) → (662, 604) | 0 | 95.55% | 99.73% | 98.88% |
+| Leaves | (565, 351) → (828, 704) | 0 | 97.14% | 99.82% | 97.75% |
+| Orchids | (233, 79) → (745, 635) | 0 | 95.87% | 99.31% | 97.79% |
+| T. rex | (165, 14) → (817, 718) | 0 | 91.20% | 98.87% | 95.06% |
+| **Mean** | | | **95.05%** | **99.03%** | **97.60%** |
+
+The UTF-8 TXT file contains JSON. Each target includes the source camera name, corner coordinates in pixels from the upper left, zero-based SAM2 level, intrinsics and 4 × 4 camera-to-world matrices. Camera axes point right, down and forward. When `view` is present, it stores the complete free camera, including the up vector and vertical field of view in degrees. Selecting the source image alone will give different framing. The run used black background, 2 px padding, adversarial drone backgrounds and six tracking views.
+
+The reconstructions used FastGS revision `44e02a5c1d5e9ed64d2ecd4af1cbba14ac92150f` for 30,000 iterations. Original LLFF COLMAP calibration used all views. FastGS training excluded the evaluation photograph and sparse points tracked in it. Each model's `split.json` lists the train and test views. Scores were reproduced on Linux with an RTX 4090. Other renderers and hardware can change mask boundaries.
 
 ## Debian package
 

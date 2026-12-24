@@ -40,6 +40,12 @@ Then follow the complete environment instructions for your application:
 
 The Web and Linux Desktop backends require an NVIDIA GPU, compatible drivers, and a CUDA/PyTorch runtime. A matching CUDA toolkit and C++ compiler are needed to build the bundled extensions. Installing the Debian package does not install NVIDIA drivers or PyTorch.
 
+## NVOS on FastGS
+
+With **carefully selected camera poses and box prompts** (【精心挑选的相机位姿和提示框】), SAGO Desktop obtained **95.05% mIoU, 99.03% mAcc and 97.60% mean foreground recall** across eight NVOS objects in seven FastGS scenes. We used ground-truth scores to select the input views, boxes and SAM2 candidates. Report these as prompt tuning results separately from independent benchmark evaluations.
+
+[Replay the results](SAGO_desktop/README.md#replay-the-fastgs-results) · [Camera poses and boxes (TXT)](SAGO_desktop/desktop/nvos_fastgs.txt) · [Seven FastGS scenes](https://github.com/leviome/SAGO/releases/tag/nvos-fastgs-v1)
+
 ## Repository layout
 
 ```text

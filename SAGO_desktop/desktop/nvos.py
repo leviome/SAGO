@@ -11,6 +11,7 @@ import numpy as np
 
 from backend.runtime import DEVICE
 
+FASTGS_PROMPTS = Path(__file__).with_name('nvos_fastgs.txt')
 WIDTH, HEIGHT = 1008, 756
 # Reference filename, LLFF camera alias, target filename, target alias, box, SAM2 level.
 # The aliases refer to the numbered LLFF workspace images (zero based).
@@ -48,33 +49,40 @@ def resolve_camera(entries, stem, alias):
     raise ValueError(f'NVOS: missing camera {stem} in cameras.json')
 
 
+def resolve_prompt(spec, target, entries, fingerprint):
+    """Resolve a single prompt against the loaded model, without trusting array order."""
+    if spec['gaussian_fingerprint'] != fingerprint:
+        raise ValueError(f'{target}: Gaussian fingerprint mismatch. Use the matching FastGS model.')
+    index = resolve_camera(entries, spec['camera'], None)
+    if index == resolve_camera(entries, *TARGETS[target][2:4]):
+        raise ValueError(f'{target}: the evaluation camera cannot be used for prompting')
+    (x0, y0), (x1, y1) = spec['box']
+    level = spec['level']
+    if (not all(type(v) is int for v in (x0, y0, x1, y1, level))
+            or not (0 <= x0 < x1 < WIDTH and 0 <= y0 < y1 < HEIGHT and 0 <= level <= 3)):
+        raise ValueError(f'{target}: invalid box or SAM2 level')
+    view = dict(preset=index)
+    if 'view' in spec:
+        # Only camera geometry may be restored. Engine.update_view validates ranges.
+        v = spec['view']
+        view = {k: float(v[k]) for k in ('radius', 'yaw', 'pitch', 'fov')}
+        for k in ('up', 'target'):
+            if not isinstance(v[k], list) or len(v[k]) != 3:
+                raise ValueError(f'{target}: invalid camera {k}')
+            view[k] = [float(x) for x in v[k]]
+    return dict(view=view, box=spec['box'], level=level)
+
+
 def tuned_prompt(scene, target, entries, fingerprint):
-    """Optional GT-tuned boxes belong to one reconstruction and its camera system."""
+    """A local preset may override the bundled FastGS example."""
     path = scene.parent / 'nvos_prompts.json'
     try:
+        if not path.is_file():
+            path = FASTGS_PROMPTS
         spec = json.loads(path.read_text(encoding='utf-8'))['targets'][target]
-        if spec['gaussian_fingerprint'] != fingerprint:
-            return None
-        index = resolve_camera(entries, spec['camera'], None)
-        if index == resolve_camera(entries, *TARGETS[target][2:4]):
-            return None
-        (x0, y0), (x1, y1) = spec['box']
-        level = spec['level']
-        if (not all(type(v) is int for v in (x0, y0, x1, y1, level))
-                or not (0 <= x0 < x1 < WIDTH and 0 <= y0 < y1 < HEIGHT and 0 <= level <= 3)):
-            return None
-        view = dict(preset=index)
-        if 'view' in spec:
-            # Only camera geometry may be restored. Engine.update_view validates ranges.
-            v = spec['view']
-            view = {k: float(v[k]) for k in ('radius', 'yaw', 'pitch', 'fov')}
-            for k in ('up', 'target'):
-                if not isinstance(v[k], list) or len(v[k]) != 3:
-                    return None
-                view[k] = [float(x) for x in v[k]]
-        return dict(view=view, box=spec['box'], level=level)
+        return resolve_prompt(spec, target, entries, fingerprint)
     except (OSError, KeyError, TypeError, ValueError, OverflowError, IndexError):
-        # Missing or incompatible local presets must not prevent normal evaluation.
+        # Incompatible optional presets must not prevent manual evaluation.
         return None
 
 
