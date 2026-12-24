@@ -2,9 +2,13 @@
 
 Part of the [SAGO repository](../README.md). For the browser application, see [SAGO Web](../SAGO_web/README.md).
 
-A native Linux desktop application for interactive 3D Gaussian segmentation. The interface uses **PySide6 / Qt Widgets**, a QWidget viewport painted by QPainter, and native dialogs. There is no browser, WebEngine, Flask server, listening port, HTML, JavaScript, or dependency on a SAGO Web checkout. The Gaussian renderer and segmentation algorithms are vendored into this project.
+A native desktop application for interactive 3D Gaussian segmentation on Linux and macOS. The interface uses **PySide6 / Qt Widgets**, a QWidget viewport painted by QPainter, and native dialogs. There is no browser, WebEngine, Flask server, listening port, HTML, JavaScript, or dependency on a SAGO Web checkout. The Gaussian renderer and segmentation algorithms are vendored into this project.
 
-## Run from source
+## MacBook / macOS
+
+[中文安装说明与构建方法](MACOS.md) · Apple Silicon (macOS 14+) and Intel (macOS 13+). The application includes Python, Qt, PyTorch and a multi-threaded CPU splat renderer. SAM2 downloads on first use. The NeuS2 OBJ pipeline requires CUDA and is disabled on this platform.
+
+## Linux · Run from source
 
 An NVIDIA GPU, a compatible driver, and a CUDA-enabled PyTorch runtime are required for scene rendering. Python 3.10+ and a Linux x86-64 desktop are supported. Qt itself can start without a GPU, so settings and help remain accessible when the CUDA environment is incomplete.
 

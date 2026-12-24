@@ -1,21 +1,20 @@
 import math
 import os.path as osp
 
-import camlab
 import cv2
 import json
 import numpy as np
-import open3d as o3d
 import torch
 import torch.nn.functional as F
-import torchvision.transforms as T
 from PIL import ImageDraw
-from camlab import load_3dgs_camera
-import torchvision
-from sympy.sets.handlers import union
 
 from backend.camera_math import create_cam2world_matrix, get_origin, normalize_vecs
-from gs.gaussian_renderer import render_simple
+from backend.runtime import CPU, DEVICE
+if CPU:
+    from backend.cpu_renderer import render_simple, load_3dgs_camera
+else:
+    from camlab import load_3dgs_camera
+    from gs.gaussian_renderer import render_simple
 from gs.scene import GaussianModel
 from gs.scene.cameras import CustomCam
 
@@ -24,7 +23,7 @@ from gs.scene.cameras import CustomCam
 
 def unified_render(
         viewpoint_camera, pc: GaussianModel,
-        device="cuda:0",
+        device=DEVICE,
         bg_color=torch.Tensor([0., 0., 0.]),
         scaling_modifier=1.0, bg="black",
         make_topk=False,
@@ -655,6 +654,7 @@ def ground_rect_gaussians(gaussians, up_vec, center_point=(0, 0, 0), save_name=N
         points = rectified_gaussians.get_xyz.cpu().numpy()
         rgb = (rectified_gaussians._features_dc.squeeze(1).cpu().numpy() + 1) / 2
         rgb = np.clip(rgb, 0, 1)
+        import open3d as o3d
         mesh = o3d.geometry.TriangleMesh()
         mesh.vertices = o3d.utility.Vector3dVector(points)
         mesh.vertex_colors = o3d.utility.Vector3dVector(rgb)
@@ -693,6 +693,7 @@ def masking_for_fg(gaussians, gau_mask,
         points = fg.get_xyz.cpu().numpy()
         rgb = (fg._features_dc.squeeze(1).cpu().numpy() + 1) / 2
         rgb = np.clip(rgb, 0, 1)
+        import open3d as o3d
         mesh = o3d.geometry.TriangleMesh()
         mesh.vertices = o3d.utility.Vector3dVector(points)
         mesh.vertex_colors = o3d.utility.Vector3dVector(rgb)
@@ -839,6 +840,7 @@ def render_mask(cam, pc, mask_3d, save_name=None, with_bg=False):
                          <= 0.5).all(dim=0, keepdim=True).expand(3, -1, -1)
 
     if save_name is not None:
+        import torchvision
         torchvision.utils.save_image(rendered_mask.float(), save_name)
     return rendered_mask
 
@@ -1132,7 +1134,7 @@ def launch_bidirectional_drones(tracker, drone_0, drone_1, mask_filter,
 
 
 class MaskShapedFrustumFilter:
-    def __init__(self, gaussians, padding=3, device="cuda:0",
+    def __init__(self, gaussians, padding=3, device=DEVICE,
                  self_val=False, initial_cam=None, initial_mask=None):
         self.padding = padding
         self.gaussians = gaussians
@@ -1181,7 +1183,7 @@ class MaskShapedFrustumFilter:
 
 
 def mask_shaped_frustum_filtering(mask_2d, mask_3d, gaussians,
-                                  cam, device="cuda:0", padding=0,
+                                  cam, device=DEVICE, padding=0,
                                   self_val=False, initial_cam=None, initial_mask=None):
     if mask_2d is None:
         print("lost!")
@@ -1294,6 +1296,7 @@ def vector_angle(point_a, point_b, vector_u):
 
 
 def find_up_vector(points):
+    import open3d as o3d
     if type(points) == str:
         pcd = o3d.io.read_point_cloud(points)
     else:
@@ -1491,13 +1494,15 @@ def prune_ply(gaussians: GaussianModel, roi_index,
     return small_gaussian
 
 
-def back_projection(points2d, depth, cam: camlab.CameraObjTensor):
+def back_projection(points2d, depth, cam):
     """
     points2d: [N, 2]
     depth: [N]
     cam: camlab.CameraObjTensor
     return: [N, 3]
     """
+    if CPU:
+        return cam.unproject(points2d, depth)
     points2d = points2d.to(cam.device)
     depth = -depth.to(cam.device)
     return cam.cam2world_batch(cam.screen2cam_batch(points2d, depth))
@@ -1594,7 +1599,7 @@ def params2sphere(cam, up_vector, lookat_point):
 
 def sphere2params(radius, yaw, pitch, lookat_point, up_vector, fov_rad=np.pi / 3,
                   like_cam=None, offset=None,
-                  width=1024, height=1024, device="cuda:0", dtype=torch.float32):
+                  width=1024, height=1024, device=DEVICE, dtype=torch.float32):
     lookat_point = torch.zeros(3, device=device, dtype=dtype) if lookat_point is None else lookat_point
     if offset is not None:
         lookat_point = lookat_point + torch.as_tensor(offset, dtype=dtype, device=lookat_point.device)
@@ -1638,6 +1643,7 @@ def draw_3d_box(p: torch.Tensor,
     else:
         img = p.cpu()
 
+    import torchvision.transforms as T
     pil_img = T.ToPILImage()(img)
     draw = ImageDraw.Draw(pil_img, "RGBA")
 

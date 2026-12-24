@@ -17,7 +17,6 @@ import os
 from gs.utils.system_utils import mkdir_p
 from plyfile import PlyData, PlyElement
 from gs.utils.sh_utils import RGB2SH
-from simple_knn._C import distCUDA2
 from gs.utils.graphics_utils import BasicPointCloud
 from gs.utils.general_utils import strip_symmetric, build_scaling_rotation
 
@@ -217,6 +216,7 @@ class GaussianModel:
 
         print("Number of points at initialisation : ", fused_point_cloud.shape[0])
 
+        from simple_knn._C import distCUDA2
         dist2 = torch.clamp_min(distCUDA2(torch.from_numpy(np.asarray(pcd.points)).float().cuda()), 0.0000001)
         scales = torch.log(torch.sqrt(dist2))[...,None].repeat(1, 3)
         rots = torch.zeros((fused_point_cloud.shape[0], 4), device="cuda")
@@ -312,7 +312,7 @@ class GaussianModel:
 
         elements = np.empty(xyz.shape[0], dtype=dtype_full)
         attributes = np.concatenate((xyz, normals, f_dc, f_rest, opacities, scale, rotation), axis=1)
-        elements[:] = list(map(tuple, attributes))
+        elements.view(np.float32).reshape(attributes.shape)[:] = attributes
         el = PlyElement.describe(elements, 'vertex')
         PlyData([el]).write(path)
 
@@ -321,7 +321,7 @@ class GaussianModel:
         optimizable_tensors = self.replace_tensor_to_optimizer(opacities_new, "opacity")
         self._opacity = optimizable_tensors["opacity"]
 
-    def load_ply(self, path):
+    def load_ply(self, path, device="cuda"):
         self.disable_xyz_log_activation = True
         self.xyz_activation = lambda x: x
         self.inverse_xyz_activation = lambda x: x
@@ -350,7 +350,7 @@ class GaussianModel:
         if len(extra_f_names) == 45:
             self.max_sh_degree = 3
         assert len(extra_f_names)==3*(self.max_sh_degree + 1) ** 2 - 3
-        features_extra = np.zeros((xyz.shape[0], len(extra_f_names)))
+        features_extra = np.zeros((xyz.shape[0], len(extra_f_names)), dtype=np.float32)
         for idx, attr_name in enumerate(extra_f_names):
             features_extra[:, idx] = np.asarray(plydata.elements[0][attr_name])
         # Reshape (P,F*SH_coeffs) to (P, F, SH_coeffs except DC)
@@ -368,21 +368,15 @@ class GaussianModel:
         for idx, attr_name in enumerate(rot_names):
             rots[:, idx] = np.asarray(plydata.elements[0][attr_name])
 
-        """
-        self._xyz = nn.Parameter(torch.tensor(xyz, dtype=torch.float, device="cuda").requires_grad_(True))
-        self._features_dc = nn.Parameter(torch.tensor(features_dc, dtype=torch.float, device="cuda").transpose(1, 2).contiguous().requires_grad_(True))
-        self._features_rest = nn.Parameter(torch.tensor(features_extra, dtype=torch.float, device="cuda").transpose(1, 2).contiguous().requires_grad_(True))
-        self._opacity = nn.Parameter(torch.tensor(opacities, dtype=torch.float, device="cuda").requires_grad_(True))
-        self._scaling = nn.Parameter(torch.tensor(scales, dtype=torch.float, device="cuda").requires_grad_(True))
-        self._rotation = nn.Parameter(torch.tensor(rots, dtype=torch.float, device="cuda").requires_grad_(True))
-        """
+        if scales.shape[1] != 3 or rots.shape[1] != 4:
+            raise ValueError("Expected 3DGS PLY with three scales and a quaternion")
 
-        self._xyz = torch.tensor(xyz, dtype=torch.float, device="cuda")
-        self._features_dc = torch.tensor(features_dc, dtype=torch.float, device="cuda").transpose(1, 2).contiguous()
-        self._features_rest = torch.tensor(features_extra, dtype=torch.float, device="cuda").transpose(1, 2).contiguous()
-        self._opacity = torch.tensor(opacities.copy(), dtype=torch.float, device="cuda")
-        self._scaling = torch.tensor(scales, dtype=torch.float, device="cuda")
-        self._rotation = torch.tensor(rots, dtype=torch.float, device="cuda")
+        self._xyz = torch.tensor(xyz, dtype=torch.float, device=device)
+        self._features_dc = torch.tensor(features_dc, dtype=torch.float, device=device).transpose(1, 2).contiguous()
+        self._features_rest = torch.tensor(features_extra, dtype=torch.float, device=device).transpose(1, 2).contiguous()
+        self._opacity = torch.tensor(opacities.copy(), dtype=torch.float, device=device)
+        self._scaling = torch.tensor(scales, dtype=torch.float, device=device)
+        self._rotation = torch.tensor(rots, dtype=torch.float, device=device)
 
         self.active_sh_degree = self.max_sh_degree
 

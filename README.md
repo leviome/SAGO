@@ -18,10 +18,12 @@ SAGO turns 2D object prompts into 3D Gaussian selections, then refines them from
 | Interface | Browser UI with a local Python/CUDA backend | Native PySide6 / Qt Widgets; no browser or HTTP server |
 | Segmentation | SAM2; optional SAM3 / SAM3.1 | SAM2 only |
 | Prompts | Foreground/background points and boxes; optional text prompts | Foreground/background points and boxes |
-| Platform | Linux NVIDIA/CUDA backend | Linux x86-64, NVIDIA/CUDA |
-| Start | `python run.py` inside `SAGO_web/` | `./sago scene.ply` inside `SAGO_desktop/`, or install the Debian package |
+| Platform | Linux NVIDIA/CUDA backend | Linux x86-64 with NVIDIA/CUDA, or [macOS](SAGO_desktop/MACOS.md) with CPU rendering |
+| Start | `python run.py` inside `SAGO_web/` | Linux users can run `./sago scene.ply` or install the Debian package. Mac users can run the Python app or build `SAGO Desktop.app`. |
 
-Both interfaces default to English and support Chinese. The current Desktop release does not support macOS / Apple Silicon.
+Both interfaces support English and Chinese. Desktop defaults to Chinese on macOS and English on Linux.
+
+The [macOS preview](SAGO_desktop/MACOS.md) targets Apple Silicon on macOS 14+ and Intel on macOS 13+. Gaussian rendering and SAM2 run locally on the CPU. The [validation notes](SAGO_desktop/VALIDATION.md#macbook-build-160) cover Linux tests and package checks. Testing on Mac hardware is still pending.
 
 ## Get the code
 
@@ -33,9 +35,10 @@ cd SAGO
 Then follow the complete environment instructions for your application:
 
 - **[SAGO Web](SAGO_web/README.md#environment-installation):** install a compatible CUDA-enabled PyTorch environment, build the included rasterizers, obtain the model checkpoint, and launch the local web interface.
-- **[SAGO Desktop](SAGO_desktop/README.md):** install the Linux Debian package from [Releases](https://github.com/leviome/SAGO/releases), or prepare a CUDA Python environment and run the native application from source.
+- **[SAGO Desktop for macOS](SAGO_desktop/MACOS.md)** includes instructions for running from source and building a local app bundle.
+- **[SAGO Desktop for Linux](SAGO_desktop/README.md):** install the Linux Debian package from [Releases](https://github.com/leviome/SAGO/releases), or prepare a CUDA Python environment and run the native application from source.
 
-An NVIDIA GPU, compatible drivers, and a CUDA/PyTorch runtime are required for both backends. A matching CUDA toolkit and C++ compiler are needed to build the bundled extensions. Installing the Desktop package does not install NVIDIA drivers or PyTorch.
+The Web and Linux Desktop backends require an NVIDIA GPU, compatible drivers, and a CUDA/PyTorch runtime. A matching CUDA toolkit and C++ compiler are needed to build the bundled extensions. Installing the Debian package does not install NVIDIA drivers or PyTorch.
 
 ## Repository layout
 
@@ -43,7 +46,7 @@ An NVIDIA GPU, compatible drivers, and a CUDA/PyTorch runtime are required for b
 SAGO/
 ├── assets/         # Animated object gallery
 ├── SAGO_web/       # Independent browser application and Python/CUDA backend
-├── SAGO_desktop/   # Independent native Linux application and Python/CUDA backend
+├── SAGO_desktop/   # Native Linux and macOS application with CUDA and CPU backends
 ├── CITATION.cff
 ├── THIRD_PARTY_NOTICES.md
 └── README.md
@@ -60,7 +63,7 @@ Run application commands from the corresponding application directory. The two b
 - RGB, Splats, Points, and Depth rendering, plus Virtual Drone trajectories and camera frustums.
 - Foreground PLY/mask exports and single-orbit GIFs for the current selection or all saved objects.
 - Per-object Gaussian PLY, colored point cloud and mesh asset bundles, with ZIP download.
-- Selected-object OBJ mesh reconstruction through **Mesh exporting**, with parallel workers, progress and cancellation.
+- Selected-object OBJ mesh reconstruction on Linux with CUDA and NeuS2 through **Mesh exporting**, with parallel workers, progress and cancellation.
 - GaussianRAG spatial knowledge and API-backed scene questions; no-API Codex validation helpers.
 - Four-view CLIP semantic knowledge saved per scene; text search returns object IDs and highlights the top match with coloring and a 3D bbox.
 - Black/white background switching, right-drag panning and held-key WASD navigation.
@@ -71,7 +74,7 @@ Desktop additionally provides automatic high-DPI rendering, **C** to cancel the 
 
 Desktop **v1.6.0** adds colored GLB point clouds and lets you select the asset formats for each export. Each selected object gets its own folder in the batch ZIP. Selecting OBJ runs mesh reconstruction. See the [Desktop build instructions](SAGO_desktop/README.md#debian-package) to build the v1.6.0 Linux installer.
 
-Model checkpoints, scenes, virtual environments, caches, generated outputs (apart from the curated gallery in `assets/`), and Debian packages are **not stored in Git**. Download model weights from the upstream projects as described in each application's model guide:
+Model checkpoints, scenes, virtual environments, caches, generated outputs (apart from the curated gallery in `assets/`), and installer packages are **not stored in Git**. Download model weights from the upstream projects as described in each application's model guide:
 
 - [Web model setup](SAGO_web/models/README.md)
 - [Desktop SAM2 setup](SAGO_desktop/models/README.md)

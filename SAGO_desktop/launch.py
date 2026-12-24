@@ -10,6 +10,10 @@ import sys
 ROOT=Path(__file__).resolve().parent
 if any(arg in ('--help','-h','--version') for arg in sys.argv[1:]):
     os.execv(sys.executable,[sys.executable,str(ROOT/'run.py'),*sys.argv[1:]])
+if sys.platform == 'darwin' or os.environ.get('SAGO_DEVICE') == 'cpu':
+    local = ROOT/'.venv/bin/python'
+    python = os.environ.get('SAGO_PYTHON') or (str(local) if local.is_file() else sys.executable)
+    os.execv(python, [python, str(ROOT/'run.py'), *sys.argv[1:]])
 config=Path(os.environ.get('XDG_CONFIG_HOME',Path.home()/'.config'))/'sago-desktop/settings.json'
 try:settings=json.loads(config.read_text())
 except (OSError,ValueError):settings={}

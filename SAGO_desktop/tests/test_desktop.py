@@ -100,7 +100,7 @@ class NativeTest(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
         self.engine=FakeEngine()
-        self.settings_patch=patch('desktop.window.read_config',return_value={});self.settings_patch.start()
+        self.settings_patch=patch('desktop.window.read_config',return_value={'language':'en'});self.settings_patch.start()
         self.write_patch=patch('desktop.window.write_config');self.write_patch.start()
         self.window=MainWindow(lambda:self.engine,self.temp.name);self.window.show()
         self.window.load_scene('/tmp/example.ply');spin_until(lambda:bool(self.window.state))
@@ -125,6 +125,31 @@ class NativeTest(unittest.TestCase):
             done({'download': '/downloads/object.glb'})
             save.assert_called_once_with(w.output / 'object.glb', 'point_cloud.glb')
 
+    @patch('desktop.window.CPU', True)
+    def test_cpu_asset_export_omits_cuda_reconstruction(self):
+        w = self.window
+        spin_until(lambda: not w.bridge.busy)
+        self.engine.state['objects'] = [dict(id='obj', number=1, name='Duck', hidden=False, count=20)]
+        w.present(self.engine.frame())
+        w.update_controls()
+        self.assertFalse(w.mesh_export.isEnabled())
+        self.assertTrue(w.assets_export.isEnabled())
+        seen = []
+        def choose():
+            dialog = QApplication.activeModalWidget()
+            for box in dialog.findChildren(QCheckBox):
+                if box.text().startswith('ID '):
+                    box.setChecked(True)
+                if 'OBJ' in box.text():
+                    seen.append((box.isChecked(), box.isEnabled()))
+            dialog.accept()
+        with patch.object(w, 'call') as call:
+            QTimer.singleShot(30, choose)
+            w.export_mesh(True)
+        self.assertEqual(seen, [(False, False)])
+        self.assertEqual(call.call_args.args[1]['asset_types'], ['gaussians', 'point_cloud', 'point_cloud_glb'])
+
+    @patch('desktop.window.CPU', False)
     def test_mesh_selection_settings_and_result_dialog(self):
         w=self.window;spin_until(lambda:not w.bridge.busy)
         self.assertFalse(w.mesh_export.isEnabled())
@@ -254,7 +279,11 @@ class NativeTest(unittest.TestCase):
         w=self.window
         self.assertIsNone(w.size.currentData())
         with patch.object(w.canvas,'devicePixelRatioF',return_value=2):
-            self.assertGreaterEqual(w.target_render_size(),2*max(w.canvas.width(),w.canvas.height()))
+            with patch('desktop.window.CPU', False):
+                dpi_size = w.target_render_size()
+                self.assertGreaterEqual(dpi_size, 2*max(w.canvas.width(), w.canvas.height()))
+            with patch('desktop.window.CPU', True):
+                self.assertEqual(w.target_render_size(), min(dpi_size, 1280))
         w.size.setCurrentIndex(w.size.findData(1920));w.refresh();spin_until(lambda:not w.bridge.busy)
         self.assertEqual(self.engine.calls[-1][1]['render_size'],1920)
         self.assertEqual(w.size.currentData(),1920)
@@ -439,7 +468,7 @@ class NativeTest(unittest.TestCase):
     def test_escape_cancels_job_and_waits_before_exiting(self):
         from PySide6.QtWidgets import QMessageBox
         w=self.window;w.quality_timer.stop();spin_until(lambda:not w.bridge.busy)
-        self.engine.preview_delay=.2;w.call('preview',{})
+        self.engine.preview_delay=.2;w.call('preview',{'model': 'sam2'})
         w.canvas.setFocus()
         with patch('desktop.window.QMessageBox.question',return_value=QMessageBox.Yes):
             QTest.keyClick(w.canvas,Qt.Key_Escape)

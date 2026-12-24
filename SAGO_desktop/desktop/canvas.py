@@ -170,10 +170,17 @@ class Viewport(QWidget):
         if end is not None:self.gesture.emit(start,end,self.button,self.shift)
 
     def wheelEvent(self, event):
-        if not self.blocked and self.mode=='camera':self.zoom.emit(event.angleDelta().y())
+        if not self.blocked and self.mode=='camera':
+            delta = event.pixelDelta().y() if not event.pixelDelta().isNull() else event.angleDelta().y()
+            if delta:
+                self.zoom.emit(delta)
         event.accept()
 
     def event(self, event):
+        if event.type() == QEvent.NativeGesture and event.gestureType() == Qt.ZoomNativeGesture:
+            if not self.blocked and self.mode == 'camera':
+                self.zoom.emit(1000 * math.log1p(max(-.9, event.value())))
+            return True
         result=super().event(event)
         if event.type()==QEvent.DevicePixelRatioChange:self.resized.emit()
         return result

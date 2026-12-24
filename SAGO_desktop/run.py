@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native Linux entry point. Accepts `sago path/to/scene.ply`."""
+"""Native desktop entry point. Accepts `sago path/to/scene.ply`."""
 import argparse
 import os
 import sys
@@ -13,7 +13,7 @@ for folder in (ROOT/'.runtime/qt',ROOT/'.runtime/extensions'):
 
 
 def main():
-    parser=argparse.ArgumentParser(description='SAGO Desktop — native Linux Gaussian segmentation')
+    parser=argparse.ArgumentParser(description='SAGO Desktop — native Gaussian segmentation')
     parser.add_argument('scene',nargs='?',help='Gaussian PLY or training output directory')
     parser.add_argument('--checkpoint',help='SAM2 checkpoint override')
     parser.add_argument('--output',help='Export directory override')
@@ -30,19 +30,40 @@ def main():
         import ctypes
         ctypes.CDLL(str(native_cursor),mode=ctypes.RTLD_GLOBAL)
     from PySide6.QtWidgets import QApplication
-    from desktop.config import read_config,configure
+    from desktop.config import MACOS, read_config, configure
+    if MACOS:
+        import certifi
+        os.environ.setdefault('SSL_CERT_FILE', certifi.where())
+        os.environ.setdefault('OMP_NUM_THREADS', str(min(8, os.cpu_count() or 1)))
     settings=read_config()
     if args.checkpoint:settings['sam2_checkpoint']=str(Path(args.checkpoint).expanduser().resolve())
     if args.output:settings['output']=str(Path(args.output).expanduser().resolve())
     checkpoint,output=configure(settings)
-    app=QApplication([sys.argv[0]])
+    from PySide6.QtCore import QEvent, QTimer
+
+    class Application(QApplication):
+        window = None
+        pending_scene = None
+
+        def event(self, event):
+            if event.type() == QEvent.FileOpen and event.file():
+                path = event.file()
+                if self.window is None:
+                    self.pending_scene = path
+                else:
+                    QTimer.singleShot(0, lambda: self.window.load_scene(path))
+                return True
+            return super().event(event)
+
+    app=Application([sys.argv[0]])
     app.setApplicationName('SAGO Desktop');app.setOrganizationName('SAGO')
     app.setDesktopFileName('sago-desktop')
     from desktop.theme import STYLE
     from desktop.window import MainWindow
     from desktop.engine import DesktopEngine
     app.setStyleSheet(STYLE)
-    window=MainWindow(lambda:DesktopEngine(checkpoint,output),output,scene)
+    window=MainWindow(lambda:DesktopEngine(checkpoint,output),output,app.pending_scene or scene)
+    app.window = window
     window.show()
     return app.exec()
 

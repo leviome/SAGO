@@ -112,6 +112,10 @@ ZH = {
  'Choose two different object IDs.':'请选择两个不同的物体 ID。',
  'Left: foreground · Right: background · Drag: box':'左键：前景 · 右键：背景 · 拖动：框选',
  'Drag to rotate · Shift/right drag to pan · Scroll to zoom':'拖动旋转 · Shift/右键拖动平移 · 滚轮缩放',
+ 'Native macOS Gaussian segmentation':'macOS 原生三维高斯分割',
+ 'Cancelling after the current step…':'等待当前步骤结束后取消…',
+ 'File':'文件', 'Edit':'编辑',
+ 'OBJ reconstruction requires NVIDIA CUDA and NeuS2.':'OBJ 重建需要 NVIDIA CUDA 和 NeuS2。',
  'Native Linux Gaussian segmentation':'Linux 原生三维高斯分割',
 }
 

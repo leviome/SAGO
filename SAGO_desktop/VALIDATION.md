@@ -70,3 +70,11 @@ The local 1.1.8 build also maps Esc to application exit, including text-field fo
 - Tests cover geometry, ground direction, scene isolation, atomic knowledge writes, description caching, stale index rejection, cancellation, transport authorization, sanitized errors, tool arguments and round limits, citations, bilingual UI and plain-text rendering of model output.
 - RTX 4090 integration used synthetic colored Gaussian objects and a real local HTTP fixture: four-view image requests, spatial tool invocation, computed facts and cited natural-language response completed end to end. This validates integration, not actual LLM reasoning quality. No cloud provider/model/key was configured during development; real-provider answer validation remains pending user configuration.
 - Local installer includes Qt and no model weights. No Git upload or Release publication is authorized for this follow-up change.
+
+## MacBook build 1.6.0
+
+Both macOS ZIPs were cross-built on Linux. The arm64 package targets macOS 14 or later and x86_64 targets macOS 13 or later. The ZIP integrity and SHA-256 checks passed. Each unpacked application passed the static architecture, deployment target, signature command and library name checks for 185 Mach-O files. With macholib installed, run `python scripts/verify-macos.py "/path/to/SAGO Desktop.app" arm64` or substitute `x86_64`.
+
+The Linux host passed all 205 desktop tests with both the default configuration and `SAGO_DEVICE=cpu`. A CPU-only scene run opened 1,969,390 Gaussians and 24 existing objects, rendered all four modes, returned four SAM2 candidates, and completed six tracking views. The selected candidate yielded 3,159 Gaussians. PLY, GLB, an eight-frame GIF and a separate temporary knowledge round trip completed. An offscreen Qt run also exercised the Mac menu layout, point prompt and six-view segmentation.
+
+These checks do not establish Finder launch, Cocoa event handling, Gatekeeper acceptance, or Mac hardware performance. Testing on macOS remains outstanding. The packages have ad-hoc signatures and no Apple notarization.

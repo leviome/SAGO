@@ -1,12 +1,19 @@
 """Per-user writable paths; installed application resources are read-only."""
 import json
 import os
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CONFIG = Path(os.environ.get('XDG_CONFIG_HOME',Path.home()/'.config'))/'sago-desktop'
-DATA = Path(os.environ.get('XDG_DATA_HOME',Path.home()/'.local/share'))/'sago-desktop'
-CACHE = Path(os.environ.get('XDG_CACHE_HOME',Path.home()/'.cache'))/'sago-desktop'
+MACOS = sys.platform == 'darwin'
+if MACOS:
+    DATA = Path.home() / 'Library/Application Support/SAGO Desktop'
+    CONFIG = DATA
+    CACHE = Path.home() / 'Library/Caches/SAGO Desktop'
+else:
+    CONFIG = Path(os.environ.get('XDG_CONFIG_HOME',Path.home()/'.config'))/'sago-desktop'
+    DATA = Path(os.environ.get('XDG_DATA_HOME',Path.home()/'.local/share'))/'sago-desktop'
+    CACHE = Path(os.environ.get('XDG_CACHE_HOME',Path.home()/'.cache'))/'sago-desktop'
 DEFAULT_CHECKPOINT = CACHE/'models/sam2_hiera_large.pt'
 
 

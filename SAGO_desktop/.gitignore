@@ -9,3 +9,6 @@ outputs/
 .test-*/
 __pycache__/
 *.pyc
+
+backend/splat.so
+backend/splat-*.dylib

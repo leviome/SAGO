@@ -14,14 +14,15 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
 
 from desktop.bridge import EngineBridge
 from desktop.canvas import Viewport, decode_image
-from desktop.config import ROOT, DATA, DEFAULT_CHECKPOINT, read_config, write_config
+from backend.runtime import CPU
+from desktop.config import MACOS, ROOT, DATA, DEFAULT_CHECKPOINT, read_config, write_config
 from desktop.i18n import Translator
 
 
 class MainWindow(QMainWindow):
     def __init__(self, factory, output, initial_path=None):
         super().__init__()
-        self.settings=read_config();self.tr=Translator(self.settings.get('language','en'))
+        self.settings=read_config();self.tr=Translator(self.settings.get('language','zh' if MACOS else 'en'))
         self.output=Path(output);self.output.mkdir(parents=True,exist_ok=True)
         self.state={};self.capture=None;self.ground=None;self.mode='all'
         self.fg=[];self.bg=[];self.box=[];self.masks=[];self.level=0
@@ -44,6 +45,9 @@ class MainWindow(QMainWindow):
         self.setWindowTitle('SAGO Desktop');self.resize(1620,980)
         self.setWindowIcon(QIcon(str(ROOT/'packaging/sago.svg')))
         self.build_ui();self._building=False;self.update_controls();self.retranslate()
+        if MACOS:
+            area = self.screen().availableGeometry()
+            self.resize(min(1500, area.width()-32), min(960, area.height()-48))
         self.setAcceptDrops(True)
         if initial_path:QTimer.singleShot(0,lambda:self.load_scene(initial_path))
 
@@ -104,7 +108,7 @@ class MainWindow(QMainWindow):
         scene.addWidget(self.path);scene.addWidget(self.button('Open PLY…',lambda:self.load_scene(self.path.text()) if self.path.text() else self.open_file()))
         self.recent=QComboBox();self.refresh_recent();self.recent.activated.connect(lambda i:self.load_scene(self.recent.itemData(i)) if self.recent.itemData(i) else None)
         self.field(scene,'Recent scenes',self.recent)
-        self.scene_info=QLabel('—');self.scene_info.setWordWrap(True);scene.addWidget(self.scene_info)
+        self.scene_info=QLabel('—');self.scene_info.setWordWrap(True);self.scene_info.setMinimumHeight(38);scene.addWidget(self.scene_info)
         camera=self.section(left,'Camera');self.preset=QComboBox();self.preset.activated.connect(self.camera_preset)
         self.field(camera,'Original camera',self.preset)
         self.fov=self.spin(50,5,150);self.size=self.combo([('Auto',None)]+[(str(n),n) for n in (512,768,1024,1536,1920,2560)]);self.size.activated.connect(self.refresh)
@@ -235,6 +239,7 @@ class MainWindow(QMainWindow):
         exports.addWidget(self.assets_export)
         self.mesh_export=self.button('Export object meshes',self.export_mesh)
         exports.addWidget(self.mesh_export)
+        self.mesh_export.setVisible(not CPU)
         self.gif_all=self.button('Export all object GIFs',lambda:self.export_gif('all'))
         self.gif_current=self.button('Export current GIF',lambda:self.export_gif('current'))
         exports.addWidget(self.gif_all);exports.addWidget(self.gif_current)
@@ -253,8 +258,28 @@ class MainWindow(QMainWindow):
                     widget.setSizePolicy(QSizePolicy.Ignored,widget.sizePolicy().verticalPolicy())
         self.splitter.setSizes([300,1000,300]);self.splitter.setStretchFactor(1,1)
         self.status=self.statusBar();self.stats=QLabel();self.status.addPermanentWidget(self.stats)
-        for key,seq,fn in (('Exit application (Esc)','Esc',self.close),('Open PLY…','Ctrl+O',self.open_file),('Undo','Ctrl+Z',lambda:self.object_action('undo')),('Redo','Ctrl+Shift+Z',lambda:self.object_action('redo'))):
-            action=QAction(self);action.setShortcut(QKeySequence(seq));action.triggered.connect(fn);self.addAction(action)
+        actions = [('Exit application (Esc)', 'Esc', self.close),
+                   ('Open PLY…', 'Ctrl+O', self.open_file),
+                   ('Undo', 'Ctrl+Z', lambda: self.object_action('undo')),
+                   ('Redo', 'Ctrl+Shift+Z', lambda: self.object_action('redo'))]
+        if MACOS:
+            actions.extend([('Open scene folder…', 'Ctrl+Shift+O', self.open_folder),
+                            ('Save IDs', 'Ctrl+S', lambda: self.object_action('save_ids')),
+                            ('Preferences…', 'Ctrl+,', self.preferences),
+                            ('Help', 'Ctrl+?', self.help)])
+            file_menu = self.translated(self.menuBar().addMenu('File'), 'File', 'setTitle')
+            edit_menu = self.translated(self.menuBar().addMenu('Edit'), 'Edit', 'setTitle')
+            help_menu = self.translated(self.menuBar().addMenu('Help'), 'Help', 'setTitle')
+        for key, seq, fn in actions:
+            action = self.translated(QAction(self), key)
+            action.setShortcut(QKeySequence(seq))
+            action.triggered.connect(fn)
+            self.addAction(action)
+            if MACOS and seq != 'Esc':
+                if key == 'Preferences…':
+                    action.setMenuRole(QAction.PreferencesRole)
+                menu = edit_menu if key in ('Undo', 'Redo') else help_menu if key == 'Help' else file_menu
+                menu.addAction(action)
         self.model_dialog=None
 
     def retranslate(self):
@@ -468,8 +493,8 @@ class MainWindow(QMainWindow):
         for button in (self.complete_cube,self.complete_cylinder):button.setEnabled(bool(self.state.get('selected')) and not busy and not editing)
         self.gif_current.setEnabled(bool(self.state.get('selected')) and not busy)
         self.glb_export.setEnabled(bool(self.state.get('selected')) and not busy)
-        self.mesh_export.setEnabled(bool(self.state.get('objects')) and not busy)
-        self.assets_export.setEnabled(self.mesh_export.isEnabled())
+        self.assets_export.setEnabled(bool(self.state.get('objects')) and not busy)
+        self.mesh_export.setEnabled(not CPU and self.assets_export.isEnabled())
         self.gif_all.setEnabled(bool(self.state.get('objects')) and not busy)
         semantic_ready=scene and bool(self.state.get('objects')) and not busy and not editing
         self.rag_build.setEnabled(semantic_ready);self.rag_question.setEnabled(semantic_ready);self.rag_describe.setEnabled(semantic_ready)
@@ -599,7 +624,9 @@ class MainWindow(QMainWindow):
         if self._rendered_aspect is None or abs(aspect-self._rendered_aspect)>.002 or self.target_render_size()!=self._rendered_size:self.refresh()
     def target_render_size(self):
         from desktop.render_quality import target_size
-        return target_size(self.canvas.width(),self.canvas.height(),self.canvas.devicePixelRatioF(),self.size.currentData())
+        selected = self.size.currentData()
+        size = target_size(self.canvas.width(), self.canvas.height(), self.canvas.devicePixelRatioF(), selected)
+        return min(size, 1280) if CPU and selected is None else size
     def refine_frame(self):
         if self.capture or self.ground or self.correction or not self.state.get('count'):return
         if self.bridge.busy or self.wheel_timer.isActive() or self.canvas.start is not None:
@@ -628,7 +655,7 @@ class MainWindow(QMainWindow):
         self.release();self.preview_info.clear();self.timing.clear();self.drone_views=[]
         if self.bridge.busy:
             self.bridge.cancel()
-            self.message(self.text('Cancelling round after the current GPU step…'))
+            self.message(self.text('Cancelling after the current step…'))
         else:self.finish_cancel_round()
     def finish_cancel_round(self):
         self.cancel_round_pending=False;self.release_pending=False;self.drone_views=[]
@@ -917,10 +944,11 @@ class MainWindow(QMainWindow):
             for key,edit in fields.items():self.settings[key]=edit.text().strip()
             write_config(self.settings)
     def help(self):
-        QMessageBox.information(self,'SAGO Desktop',self.text('Native Linux Gaussian segmentation')+'\n\n'+
+        QMessageBox.information(self,'SAGO Desktop',self.text('Native macOS Gaussian segmentation' if MACOS else 'Native Linux Gaussian segmentation')+'\n\n'+
             self.text('Drag to rotate · Right/Shift drag to pan · WASD to move · Scroll to zoom')+'\n'+
             self.text('Enter segmentation prompts (M)')+'\n'+self.text('Left: foreground · Right: background · Drag: box')+'\n'+
-            self.text('3D segmentation')+' (P)\n'+self.text('Cancel current round (C)')+'\n'+self.text('Exit application (Esc)')+'\nCtrl+O · Ctrl+Z · Ctrl+Shift+Z\n\n'+
+            self.text('3D segmentation')+' (P)\n'+self.text('Cancel current round (C)')+'\n'+self.text('Exit application (Esc)')+'\n'+
+            ('⌘O · ⌘S · ⌘Z · ⇧⌘Z\n\n' if MACOS else 'Ctrl+O · Ctrl+Z · Ctrl+Shift+Z\n\n')+
             self.text('Files saved to:')+' '+str(self.output))
     def keyPressEvent(self,event):
         active=QApplication.focusWidget()
@@ -954,7 +982,7 @@ class MainWindow(QMainWindow):
         self.navigation_timer.stop();self.navigation_keys.clear();self.quality_timer.stop();self.preview_timer.stop();self.resize_timer.stop();self.wheel_timer.stop();self.bridge.close()
 
     def export_mesh(self,include_assets=False):
-        if self.bridge.busy or not self.state.get('objects'):return
+        if self.bridge.busy or not self.state.get('objects') or CPU and not include_assets:return
         dialog=QDialog(self);dialog.setWindowTitle(self.text('Export assets' if include_assets else 'Export object meshes'));dialog.resize(540,760)
         layout=QVBoxLayout(dialog)
         note=self.label('Choose the objects to export.' if include_assets else 'Choose objects; export one OBJ per ID. Selected objects are reconstructed in parallel; this takes longer than segmentation.');note.setWordWrap(True);layout.addWidget(note)
@@ -973,7 +1001,11 @@ class MainWindow(QMainWindow):
             layout.addLayout(grid)
             for index, (kind, title) in enumerate(ASSET_TYPES.items()):
                 checkbox = QCheckBox(self.text(title))
-                checkbox.setChecked(True)
+                if CPU and kind == 'mesh':
+                    checkbox.setEnabled(False)
+                    checkbox.setToolTip(self.text('OBJ reconstruction requires NVIDIA CUDA and NeuS2.'))
+                else:
+                    checkbox.setChecked(True)
                 grid.addWidget(checkbox, index // 2, index % 2)
                 asset_checks[kind] = checkbox
         saved=self.settings.get('mesh_export',{})
@@ -994,6 +1026,7 @@ class MainWindow(QMainWindow):
         mesh_form.addRow(self.label('Each parallel job uses its own GPU memory'))
         if include_assets:
             asset_checks['mesh'].toggled.connect(mesh_panel.setVisible)
+            mesh_panel.setVisible(asset_checks['mesh'].isChecked())
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel);layout.addWidget(buttons)
         buttons.rejected.connect(dialog.reject)
         def update_ok():

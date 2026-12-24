@@ -14,6 +14,8 @@ import time
 
 import numpy as np
 
+from backend.runtime import CPU, DEVICE
+
 
 class Cancelled(RuntimeError):
     pass
@@ -56,15 +58,14 @@ class Engine:
         if hasattr(self, 'torch'):
             return
         import torch
-        if not torch.cuda.is_available():
+        if not CPU and not torch.cuda.is_available():
             raise RuntimeError('CUDA 不可用，请在可访问 NVIDIA GPU 的 Python 环境启动。')
         from gs.scene.gaussian_model import GaussianModel
-        from gs.gaussian_renderer import render_simple
         from sago_core import sago_utils as utils
         from sago_core.CrossViewTracker.cross_matcher import CrossMatch
         from sago_core.virtual_drone import VirtualDroneWithMemory
         self.torch, self.GaussianModel = torch, GaussianModel
-        self.render_simple, self.utils = render_simple, utils
+        self.render_simple, self.utils = utils.render_simple, utils
         self.CrossMatch, self.Drone = CrossMatch, VirtualDroneWithMemory
 
     @staticmethod
@@ -87,12 +88,16 @@ class Engine:
             self.instance_ids = np.zeros(len(self.model.get_xyz), dtype=np.int32)
         return self.instance_ids
 
+    def synchronize(self):
+        if not CPU:
+            self.torch.cuda.synchronize()
+
     def object_mask(self, number):
-        return self.torch.from_numpy(self.labels() == number).cuda()
+        return self.torch.from_numpy(self.labels() == number).to(self.model.get_xyz.device)
 
     def active(self):
         hidden = [o['number'] for o in self.objects if o['hidden']]
-        return self.torch.from_numpy(~np.isin(self.labels(), hidden)).cuda()
+        return self.torch.from_numpy(~np.isin(self.labels(), hidden)).to(self.model.get_xyz.device)
 
     @staticmethod
     def dimensions(view):
@@ -143,7 +148,7 @@ class Engine:
         dst.append(self.history_state())
         (selection, self.objects, self.instance_ids, self.next_object_id,
          self.foreground_ids, self.drone_path) = src.pop()
-        self.selection = None if selection is None else self.torch.from_numpy(selection).cuda()
+        self.selection = None if selection is None else self.torch.from_numpy(selection).to(self.model.get_xyz.device)
         self.ids_dirty = True
         self.invalidate()
 
@@ -216,8 +221,8 @@ class Engine:
             legacy = mode == 'multi'
             objects = [o for o in self.objects if (legacy or (self.show_foreground and not o['hidden']))
                        and (self.foreground_ids is None or o['id'] in self.foreground_ids)]
-            background = self.torch.from_numpy((self.labels() == 0) & (not legacy and self.show_background)).cuda()
-            mask = self.torch.from_numpy(np.isin(self.labels(), [o['number'] for o in objects])).cuda() | background
+            background = self.torch.from_numpy((self.labels() == 0) & (not legacy and self.show_background)).to(self.model.get_xyz.device)
+            mask = self.torch.from_numpy(np.isin(self.labels(), [o['number'] for o in objects])).to(self.model.get_xyz.device) | background
             if self.id_colors and objects and self.render_mode != 'depth':
                 render_options['override_color'] = self.composed_colors(cam, objects, background)
         else:
@@ -230,7 +235,7 @@ class Engine:
         semantic = next((o for o in self.objects if o['id'] == self.semantic_highlight), None) if mode == 'all' else None
         if semantic is not None:
             semantic_mask = self.labels() == semantic['number']
-            mask |= self.torch.from_numpy(semantic_mask).cuda()
+            mask |= self.torch.from_numpy(semantic_mask).to(self.model.get_xyz.device)
             highlight = semantic_mask if highlight is None else (highlight | semantic_mask)
         if highlight is not None and len(highlight):
             with self.torch.no_grad():
@@ -240,7 +245,7 @@ class Engine:
                     colors[mask] = self.natural_colors(cam, mask)
                 else:
                     colors = colors.clone()
-                colors[self.torch.from_numpy(highlight).cuda()] = colors.new_tensor([1., .8, .05])
+                colors[self.torch.from_numpy(highlight).to(self.model.get_xyz.device)] = colors.new_tensor([1., .8, .05])
                 render_options['override_color'] = colors
         if bool(mask.any()):
             with self.torch.no_grad():
@@ -260,7 +265,7 @@ class Engine:
                         image = depth_rgb(rendered['depth'], self.background_color)
                         if highlight is not None and len(highlight):
                             colors = self.torch.zeros_like(self.model.get_xyz)
-                            colors[self.torch.from_numpy(highlight).cuda()] = 1.
+                            colors[self.torch.from_numpy(highlight).to(self.model.get_xyz.device)] = 1.
                             overlay = self.render_simple(cam, self.model, extra_gau_mask=mask, override_color=colors)
                             weight = overlay['render'][0].detach().cpu().numpy().clip(0, 1)[..., None]
                             image = (image * (1-weight) + np.array([255, 204, 13]) * weight).astype(np.uint8)
@@ -316,7 +321,7 @@ class Engine:
         visible = visible_box_ids(self.correction_visibility(frame), data.get('rectangle'))
         indices = visible[np.isin(visible, candidates)]
         if correction == 'point' and len(indices):
-            xyz = self.model.get_xyz[self.torch.from_numpy(indices).cuda()].detach().cpu().numpy()
+            xyz = self.model.get_xyz[self.torch.from_numpy(indices).to(self.model.get_xyz.device)].detach().cpu().numpy()
             indices = indices[projected_box_mask(xyz,
                 frame['cam'].full_proj_transform.detach().cpu().numpy(), frame['width'], frame['height'],
                 data.get('rectangle'), snap_to_pixel=frame['render_mode'] == 'points')]
@@ -330,7 +335,7 @@ class Engine:
         """
         if 'owners' not in frame:
             mask = self.torch.from_numpy(np.isin(self.labels(),
-                frame['numbers'] + ([0] if frame.get('include_background') else []))).cuda()
+                frame['numbers'] + ([0] if frame.get('include_background') else []))).to(self.model.get_xyz.device)
             with self.torch.no_grad():
                 if frame['render_mode'] == 'points':
                     from backend.render_modes import point_owners
@@ -392,7 +397,7 @@ class Engine:
             self.objects = [obj for obj in self.objects if obj['number'] in remaining]
             if self.selection is not None:
                 selection = self.selection.clone()
-                selection[self.torch.from_numpy(indices).cuda()] = False
+                selection[self.torch.from_numpy(indices).to(self.model.get_xyz.device)] = False
                 self.selection = selection
             self.ids_dirty = True
             self.invalidate()
@@ -431,7 +436,7 @@ class Engine:
             raise ValueError('请输入存在的 3DGS .ply 文件或场景目录')
         model = self.GaussianModel(3, True)
         with self.torch.no_grad():
-            model.load_ply(str(path))
+            model.load_ply(str(path), device=DEVICE)
         xyz = model.get_xyz
         if not len(xyz) or not bool(self.torch.isfinite(xyz).all()):
             raise ValueError('场景为空或含无效坐标')
@@ -504,8 +509,9 @@ class Engine:
         target = position + rotation[:, 2] * distance
         up = -rotation[:, 1] if self.ground_plane is None else self.torch.tensor(
             self.ground_plane['normal'], dtype=self.torch.float32)
-        c2w = self.torch.eye(4, device='cuda')
-        c2w[:3, :3] = rotation.cuda(); c2w[:3, 3] = position.cuda()
+        c2w = self.torch.eye(4, device=DEVICE)
+        c2w[:3, :3] = rotation
+        c2w[:3, 3] = position
         fov = 2*np.arctan(entry['width']/(2*entry['fx']))
         cam = CustomCam(self.view['size'], self.view['size'], fov, fov, c2w)
         radius, yaw, pitch = self.utils.params2sphere(cam, up, target)
@@ -696,9 +702,9 @@ class Engine:
         reused = self.tracker is not None
         if not reused:
             self.clear_model_cache()
-            tracker = self.CrossMatch(model_path=str(self.checkpoint))
+            tracker = self.CrossMatch(device=DEVICE, model_path=str(self.checkpoint))
             tracker.sam.eval()
-            self.torch.cuda.synchronize()
+            self.synchronize()
             self.tracker = tracker
         return dict(model='sam2', reused=reused,
                     model_load_seconds=0. if reused else time.perf_counter()-started)
@@ -730,7 +736,7 @@ class Engine:
         c['masks'] = None
         model_seconds = self.load_model(dict(model=version))['model_load_seconds']
         with self.torch.no_grad():
-            self.torch.cuda.synchronize()
+            self.synchronize()
             started = time.perf_counter()
             if c['encoded'] is None:
                 c['encoded'] = self.tracker.image_encoder(c['rgb'][:, :, ::-1].copy())
@@ -741,7 +747,7 @@ class Engine:
                 masks.append(self.tracker.make_hires_mask_uint8(preds[0, index], 0., height=height, width=width))
                 candidates.append(dict(preds=preds[:, [index]], pointers=pointers[:, [index]], score=score))
                 labels.append(f'Level {index}')
-            self.torch.cuda.synchronize()
+            self.synchronize()
             seconds = time.perf_counter() - started
             c.update(sam2_candidates=candidates, candidate_labels=labels, candidate_scores=[None]*len(masks),
                      preds=preds, pointers=pointers, score=score)
@@ -791,7 +797,7 @@ class Engine:
         mask = c['masks'][level]
         if not bool(mask.any()):
             raise ValueError('mask 为空，请调整提示')
-        self.torch.cuda.synchronize()
+        self.synchronize()
         started = time.perf_counter()
         visualization_seconds = 0.
         run_id = uuid.uuid4().hex
@@ -820,11 +826,11 @@ class Engine:
                 surface_mask = mask.bool() & self.torch.isfinite(depth) & (depth > 0)
                 if not bool(surface_mask.any()):
                     raise ValueError('首视角选区没有有效表面深度，请调整视角或提示')
-                center = self.utils.mask_average_location(surface_mask, depth, self.utils.load_3dgs_camera(c['cam'], device='cuda:0')).cpu()
+                center = self.utils.mask_average_location(surface_mask, depth, self.utils.load_3dgs_camera(c['cam'], device=DEVICE)).cpu()
                 if not bool(self.torch.isfinite(center).all()):
                     raise ValueError('首视角表面中心无效，请调整视角或提示')
                 drones = [self.Drone(up_vector=self.view['up'], initial_view=c['cam'], look_at=center,
-                    memory=memory, ptr=ptr, drone_id=i, background_color=drone_color.clone()) for i in range(2)]
+                    memory=memory, ptr=ptr, drone_id=i, device=DEVICE, background_color=drone_color.clone()) for i in range(2)]
                 for drone in drones:
                     drone.debug_verbose = False
                 for angle in (45, 90, 135):
@@ -846,7 +852,7 @@ class Engine:
                         assets = {}
                         def on_preview(view, tracked_mask):
                             nonlocal visualization_seconds
-                            self.torch.cuda.synchronize()
+                            self.synchronize()
                             preview_started = time.perf_counter()
                             assets.update(self.save_drone_preview(run_id, len(reports), view, tracked_mask))
                             visualization_seconds += time.perf_counter() - preview_started
@@ -890,7 +896,7 @@ class Engine:
             else:
                 self.selection = self.selection & result
             self.invalidate()
-        self.torch.cuda.synchronize()
+        self.synchronize()
         seconds = time.perf_counter() - started - visualization_seconds
         return dict(route=reports, drone_background=drone_background, model=version, timing=dict(model=version, preview_seconds=visualization_seconds, refine_seconds=seconds, total_seconds=seconds+c.get('segmentation_seconds', 0.)), **self.frame('foreground'))
 
@@ -1003,7 +1009,7 @@ class Engine:
             else:
                 removed = self.labels() == obj['number']
                 if self.selection is not None:
-                    remaining = self.selection & ~self.torch.from_numpy(removed).cuda()
+                    remaining = self.selection & ~self.torch.from_numpy(removed).to(self.model.get_xyz.device)
                     if bool((self.selection & ~remaining).any()):
                         self.selection = remaining if bool(remaining.any()) else None
                         self.drone_path = None

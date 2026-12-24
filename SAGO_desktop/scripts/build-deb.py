@@ -18,9 +18,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sago-deb-') as folder:
         package=Path(folder);app=package/'opt/sago-desktop';app.mkdir(parents=True)
         for name in ('desktop','backend','gs','sago_core','packaging','scripts'):
-            shutil.copytree(ROOT/name,app/name,ignore=shutil.ignore_patterns('__pycache__','*.pyc','build','.git','*.egg-info'))
+            shutil.copytree(ROOT/name,app/name,ignore=shutil.ignore_patterns('__pycache__','*.pyc','build','.git','*.egg-info','splat.so','splat-*.dylib'))
         for name in ('simple-knn','rasterizer-depth','rasterizer-mask','rasterizer-topk'):
-            shutil.copytree(ROOT/'vendor'/name,app/'vendor'/name,ignore=shutil.ignore_patterns('__pycache__','*.pyc','build','.git','*.egg-info'))
+            shutil.copytree(ROOT/'vendor'/name,app/'vendor'/name,ignore=shutil.ignore_patterns('__pycache__','*.pyc','build','.git','*.egg-info','splat.so','splat-*.dylib'))
         for name in ('run.py','launch.py','requirements.txt','README.md','LICENSE','THIRD_PARTY_NOTICES.md'):
             shutil.copy2(ROOT/name,app/name)
         # Checkpoints are always external, including the default build.

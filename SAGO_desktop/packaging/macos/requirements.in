@@ -1,0 +1,9 @@
+PySide6-Essentials==6.8.3
+numpy==1.26.4
+Pillow>=11,<12
+opencv-python-headless==4.10.0.84
+plyfile==1.1.2
+torch==2.7.1 ; platform_machine == "arm64"
+torch==2.2.2 ; platform_machine == "x86_64"
+transformers==4.49.0
+safetensors>=0.4
